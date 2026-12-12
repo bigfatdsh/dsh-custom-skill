@@ -1,0 +1,10 @@
+# dsh-custom-skill —— 自定义 Skill 的 Host 半侧。
+# 浏览器半侧由 package.json 的 dsh.client 声明，自动提供 /plugins/dsh-custom-skill/client.js。
+- insert:
+    - id: dsh-custom-skill
+      name: 'dsh-custom-skill'
+      config:
+        enabled: true
+        budgetChars: 8000
+        maxSkills: 200
+        logLevel: warn

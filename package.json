@@ -1,0 +1,60 @@
+{
+  "name": "dsh-custom-skill",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "自定义 Skill：在设置里写规矩，每次任务开始前自动送到模型面前。支持按模型/思考深度/工作区/Agent 预设/任务类型/身份/关键词逐条限定生效范围，自带零调用的本地自检与场景测算。",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "custom-skill",
+    "instructions",
+    "settings"
+  ],
+  "license": "MIT",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "locale",
+    "test",
+    "scripts",
+    "icon.svg",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node test/unit.mjs",
+    "selfcheck": "node scripts/selfcheck.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bigfatdsh/dsh-custom-skill.git"
+  },
+  "homepage": "https://github.com/bigfatdsh/dsh-custom-skill#readme",
+  "bugs": {
+    "url": "https://github.com/bigfatdsh/dsh-custom-skill/issues"
+  }
+}

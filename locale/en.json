@@ -1,0 +1,9 @@
+{
+  "meta": {
+    "title": "Custom skill",
+    "description": "Write plain-text rules in Settings and they reach the model before every task. Each rule can be limited to specific models, reasoning efforts, workspaces, agent presets, task kinds, or keywords. Includes a fully local self-check and a scenario simulator that shows exactly which rules a turn would load, and why."
+  },
+  "nav": "Custom skill",
+  "title": "Custom skill",
+  "settingsSection": "Custom skill"
+}
