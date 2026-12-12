@@ -112,6 +112,9 @@ window.__ModuleLoader__.load({
         verdictWarn: '能用，有 {n} 处要注意',
         verdictFail: '有 {n} 处不通，需要处理',
         checkNotRun: '还没跑过自检',
+        dragHint: '拖动可以调整顺序（越靠上越先被读到）',
+        versionsCount: '{n} 个旧版本',
+        restoreVersion: '恢复这一版',
         neverUsed: '还没用过',
         usedTimes: '用过 {n} 次',
         justNow: '刚刚',
@@ -247,6 +250,9 @@ window.__ModuleLoader__.load({
         verdictWarn: 'Usable, {n} thing(s) to look at',
         verdictFail: '{n} problem(s) to fix',
         checkNotRun: 'Self-check has not run yet',
+        dragHint: 'Drag to reorder (higher rules are read first)',
+        versionsCount: '{n} saved version(s)',
+        restoreVersion: 'Restore this version',
         neverUsed: 'Never loaded yet',
         usedTimes: 'Loaded {n}×',
         justNow: 'just now',
@@ -515,6 +521,10 @@ window.__ModuleLoader__.load({
      2. 只有「实心表面」与三个状态色是固定值，深浅两套挂在 data-tone 上，
         由组件挂载时用 getComputedStyle 实测后打标（见 useTone）。
    三个状态色只用于边线、圆点、徽标填充，绝不拿来当正文颜色。 */
+.cs-drag{cursor:grab;color:var(--cs-fg2);font-size:13px;line-height:1;flex:none;user-select:none;padding:0 1px}
+.cs-drag:active{cursor:grabbing}
+.cs-card[data-dragging="true"]{opacity:.45}
+.cs-card[data-drop="true"]{border-color:var(--cs-brand);box-shadow:inset 0 0 0 1px var(--cs-brand)}
 .cs-btn.is-danger{color:inherit;border-color:var(--cs-err)}
 .cs-btn.is-danger:hover:not([disabled]){background:var(--cs-err);border-color:var(--cs-err);color:#fff}
 .cs-banner.is-error{color:inherit;border-color:var(--cs-err)}
@@ -527,7 +537,8 @@ window.__ModuleLoader__.load({
 .cs-page-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid var(--cs-line);flex:none}
 .cs-page-title{font-size:16px;font-weight:650;letter-spacing:.1px}
 .cs-page .cs-sheet-body{padding:0;overflow:visible;flex:1;min-height:0}
-.cs-side-icon{display:inline-flex;align-items:center;justify-content:center;color:inherit;line-height:0}
+.cs-side-icon{display:inline-flex;align-items:center;justify-content:center;color:inherit;line-height:0;vertical-align:middle;flex:none}
+.cs-side-icon>svg{display:block}
 .cs-side-icon[data-active="false"]{opacity:.72}
 `
 
@@ -1061,7 +1072,7 @@ window.__ModuleLoader__.load({
      * @returns {object} 元素。
      */
     function SkillCard (props) {
-      const { t, skill, index, total, confirming, stat, onToggle, onEdit, onDuplicate, onRemove, onAskRemove, onCancelRemove, onMove } = props
+      const { t, skill, index, total, confirming, stat, dragging, dropTarget, versions, historyOpen, onToggleVersions, onRestoreVersion, onDragStart, onDragOver, onDrop, onDragEnd, onToggle, onEdit, onDuplicate, onRemove, onAskRemove, onCancelRemove, onMove } = props
       const scope = skill.scope ?? {}
       const chips = []
       if (skill.mode === 'when') {
@@ -1077,8 +1088,33 @@ window.__ModuleLoader__.load({
       if (skill.actor === 'main') chips.push({ key: 'actor-main', text: t('actorMain'), muted: true })
       if (skill.actor === 'sub') chips.push({ key: 'actor-sub', text: t('actorSub'), muted: true })
 
-      return h('article', { className: 'cs-card', 'data-off': skill.enabled === false ? 'true' : 'false' },
+      return h('article', {
+        className: 'cs-card',
+        'data-off': skill.enabled === false ? 'true' : 'false',
+        'data-dragging': dragging ? 'true' : 'false',
+        'data-drop': dropTarget ? 'true' : 'false',
+        draggable: true,
+        onDragStart: (event) => {
+          try {
+            event.dataTransfer.effectAllowed = 'move'
+            event.dataTransfer.setData('text/plain', skill.id)
+          } catch {
+            // 某些环境不允许写 dataTransfer，不影响下面的状态记录。
+          }
+          onDragStart(skill.id)
+        },
+        onDragOver: (event) => {
+          event.preventDefault()
+          onDragOver(skill.id)
+        },
+        onDrop: (event) => {
+          event.preventDefault()
+          onDrop(skill.id)
+        },
+        onDragEnd: () => onDragEnd(),
+      },
         h('div', { className: 'cs-card-top' },
+          h('span', { className: 'cs-drag', 'aria-hidden': 'true', title: t('dragHint') }, '⠿'),
           h(Toggle, {
             checked: skill.enabled !== false,
             label: skill.name,
@@ -1101,7 +1137,25 @@ window.__ModuleLoader__.load({
             title: chip.text,
           }, chip.text)),
           h('span', { className: 'cs-tag is-muted', title: '这条规矩真的被带进过多少次提示' }, usageText(stat, t)),
+          versions.length > 0
+            ? h('button', {
+              type: 'button',
+              className: 'cs-tag' + (historyOpen ? ' is-brand' : ''),
+              style: { cursor: 'pointer', font: 'inherit', background: 'transparent' },
+              'aria-expanded': historyOpen,
+              onClick: () => onToggleVersions(skill.id),
+            }, t('versionsCount', { n: versions.length }))
+            : null,
         ),
+        historyOpen && versions.length > 0
+          ? h('div', { className: 'cs-confirm', style: { borderColor: 'var(--cs-line2)', flexDirection: 'column', alignItems: 'stretch' } },
+            versions.map(version => h('div', { key: String(version.savedAt) + version.content.slice(0, 12), className: 'cs-result-row' },
+              h('span', { className: 'cs-result-why' },
+                `${String(version.savedAt ?? '').replace('T', ' ').slice(0, 16)} · ${String(version.name ?? '')} · ${String(version.content ?? '').slice(0, 40)}`),
+              h('button', { type: 'button', className: 'cs-btn', onClick: () => onRestoreVersion(skill.id, version) }, t('restoreVersion')),
+            )),
+          )
+          : null,
         confirming
           ? h('div', { className: 'cs-confirm' },
             h('span', {}, t('confirmRemove')),
@@ -1144,6 +1198,9 @@ window.__ModuleLoader__.load({
       const [query, setQuery] = useState('')
       const [editor, setEditor] = useState(null)
       const [confirming, setConfirming] = useState(null)
+      const [dragId, setDragId] = useState(null)
+      const [dropId, setDropId] = useState(null)
+      const [historyOpenId, setHistoryOpenId] = useState(null)
       const [toast, setToast] = useState(null)
       const [saving, setSaving] = useState(false)
       const [report, setReport] = useState(null)
@@ -1371,6 +1428,43 @@ window.__ModuleLoader__.load({
           const [item] = draftState.skills.splice(index, 1)
           draftState.skills.splice(target, 0, item)
         })
+      }
+
+      /**
+       * 放下：把被拖的那条挪到目标位置。
+       * 顺序有意义（越靠上越先被读到），所以拖拽与上下按钮走同一份重排逻辑。
+       * @param {string} targetId 目标规矩 id。
+       * @returns {Promise<void>} 完成。
+       */
+      const dropSkill = async (targetId) => {
+        const from = skills.findIndex(item => item.id === dragId)
+        const to = skills.findIndex(item => item.id === targetId)
+        setDragId(null)
+        setDropId(null)
+        if (from < 0 || to < 0 || from === to) return
+        await mutate(draftState => {
+          const [item] = draftState.skills.splice(from, 1)
+          if (item !== undefined) draftState.skills.splice(to, 0, item)
+        })
+      }
+
+      /**
+       * 恢复某个旧版本。恢复本身也是改动，所以当前这一版会被记进历史——可以再撤回来。
+       * @param {string} skillId 规矩 id。
+       * @param {object} version 版本快照。
+       * @returns {Promise<void>} 完成。
+       */
+      const restoreVersion = async (skillId, version) => {
+        const done = await mutate(draftState => {
+          const skill = draftState.skills.find(item => item.id === skillId)
+          if (skill === undefined || version === null || typeof version !== 'object') return
+          skill.name = String(version.name ?? skill.name)
+          skill.content = String(version.content ?? skill.content)
+          if (version.mode === 'always' || version.mode === 'when') skill.mode = version.mode
+          if (version.actor === 'any' || version.actor === 'main' || version.actor === 'sub') skill.actor = version.actor
+          if (version.scope !== null && typeof version.scope === 'object') skill.scope = version.scope
+        }, t('restored'))
+        if (done) setHistoryOpenId(null)
       }
 
       const toggleGlobal = async (next) => {
@@ -1620,6 +1714,16 @@ window.__ModuleLoader__.load({
                 total: skills.length,
                 confirming: confirming === skill.id,
                 stat: (state?.stats ?? {})[skill.id] ?? null,
+                versions: (snapshot?.history ?? {})[skill.id] ?? [],
+                historyOpen: historyOpenId === skill.id,
+                onToggleVersions: (id) => setHistoryOpenId(historyOpenId === id ? null : id),
+                onRestoreVersion: (id, version) => { void restoreVersion(id, version) },
+                dragging: dragId === skill.id,
+                dropTarget: dropId === skill.id && dragId !== skill.id,
+                onDragStart: (id) => { setDragId(id); setDropId(null) },
+                onDragOver: (id) => { if (id !== dragId) setDropId(id) },
+                onDrop: (id) => { void dropSkill(id) },
+                onDragEnd: () => { setDragId(null); setDropId(null) },
                 onToggle: (id, next) => { void toggleSkill(id, next) },
                 onEdit: openEdit,
                 onDuplicate: (id) => { void duplicateSkill(id) },
@@ -1754,20 +1858,38 @@ window.__ModuleLoader__.load({
       return function PanelIcon (props) {
         const size = typeof props?.size === 'number' && props.size > 0 ? props.size : 20
         const active = props?.active === true
-        return h('span', { className: 'cs-side-icon', 'data-active': active ? 'true' : 'false', 'aria-hidden': 'true' },
-          h('svg', {
-            viewBox: '0 0 24 24',
-            width: size,
-            height: size,
-            fill: 'none',
-            stroke: 'currentColor',
-            strokeWidth: active ? 2 : 1.7,
-            strokeLinecap: 'round',
-            strokeLinejoin: 'round',
+        // 宿主给的是一块 size×size 的方框。这里必须自己钉死同样的宽高：
+        // 行内元素 + 默认 line-height 会多出基线空隙，图标看起来就「往上跑了」；
+        // 一旦选中态换了外层样式，空隙又消失，于是「点一下就好了」。
+        return h('span', {
+          className: 'cs-side-icon',
+          'data-active': active ? 'true' : 'false',
+          'aria-hidden': 'true',
+          style: {
+            width: `${size}px`,
+            height: `${size}px`,
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flex: 'none',
+            lineHeight: '0',
+            verticalAlign: 'middle',
           },
-          h('rect', { x: 4.5, y: 3.5, width: 15, height: 17, rx: 3 }),
-          h('path', { d: 'M8.5 8.5h7M8.5 12h7M8.5 15.5h4.5' }),
-          ),
+        },
+        h('svg', {
+          viewBox: '0 0 24 24',
+          width: size,
+          height: size,
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: active ? 2 : 1.7,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          style: { display: 'block' },
+        },
+        h('rect', { x: 4.5, y: 3.5, width: 15, height: 17, rx: 3 }),
+        h('path', { d: 'M8.5 8.5h7M8.5 12h7M8.5 15.5h4.5' }),
+        ),
         )
       }
     }
@@ -1808,6 +1930,7 @@ window.__ModuleLoader__.load({
 
         const state = payload?.state ?? null
         const temp = Array.isArray(payload?.temp) ? payload.temp : []
+        const pinned = Array.isArray(payload?.taskPin) ? payload.taskPin : []
         const globalOn = state?.settings?.enabled !== false
         const runtime = payload?.runtime ?? {}
         const lastAssembly = runtime.lastAssembly ?? null
@@ -1864,6 +1987,19 @@ window.__ModuleLoader__.load({
           }
         }
 
+        const pinTask = async (tasks) => {
+          setBusy(true)
+          try {
+            const result = await api('task', { method: 'POST', body: { tasks } })
+            if (result.ok !== true) throw new Error(result.error ?? 'TASK_FAILED')
+            await refresh()
+          } catch (cause) {
+            setError(cause instanceof Error ? cause.message : String(cause))
+          } finally {
+            setBusy(false)
+          }
+        }
+
         return h('section', { className: 'cs-root cs-page', 'data-tone': tone, 'aria-label': t('title') },
           h('style', {}, CSS),
           h('style', {}, PANEL_CSS),
@@ -1886,6 +2022,27 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'cs-kv-item' }, h('span', { className: 'cs-kv-key' }, t('cWorkspace')), h('span', { className: 'cs-kv-val', title: liveEnv?.cwd ?? '—' }, liveEnv?.cwd ?? '—')),
                   h('div', { className: 'cs-kv-item' }, h('span', { className: 'cs-kv-key' }, t('cPreset')), h('span', { className: 'cs-kv-val', title: liveEnv?.preset ?? '—' }, liveEnv?.preset ?? '—')),
                   h('div', { className: 'cs-kv-item' }, h('span', { className: 'cs-kv-key' }, t('cTask')), h('span', { className: 'cs-kv-val' }, Array.isArray(liveEnv?.tasks) && liveEnv.tasks.length > 0 ? liveEnv.tasks.join(' · ') : '—')),
+                ),
+                h('div', { className: 'cs-field' },
+                  h('span', { className: 'cs-label' },
+                    h('span', {}, '这一轮算什么活'),
+                    h('span', { className: 'cs-count' }, pinned.length > 0 ? '已手动指定' : '自动推断'),
+                  ),
+                  h('div', { className: 'cs-chips' },
+                    (payload?.meta?.tasks ?? []).map(kind => {
+                      const on = pinned.includes(kind.id)
+                      return h('button', {
+                        type: 'button',
+                        key: kind.id,
+                        className: 'cs-tag' + (on ? ' is-brand' : ''),
+                        style: { cursor: 'pointer', font: 'inherit', background: 'transparent' },
+                        'aria-pressed': on,
+                        disabled: busy,
+                        onClick: () => { void pinTask(on ? pinned.filter(id => id !== kind.id) : [...pinned, kind.id]) },
+                      }, currentLang(ctx) === 'en' ? kind.en : kind.zh)
+                    }),
+                  ),
+                  h('span', { className: 'cs-note' }, '手动指定的类型会压过自动推断；本次运行内对所有会话生效，全部取消就回到自动。'),
                 ),
                 h('div', { className: 'cs-field' },
                   h('span', { className: 'cs-label' },

@@ -229,6 +229,8 @@ export function apply (ctx, rawConfig = {}) {
     resolution: null,
     lastAssembly: null,
     lastEnv: null,
+    /** 手动固定的任务类型（本次运行内对所有会话生效，清空即恢复自动推断）。 */
+    taskOverride: [],
     loadErrors: loaded.errors ?? [],
     attachedAgents: [],
     liveAgents: 0,
@@ -367,7 +369,8 @@ export function apply (ctx, rawConfig = {}) {
         effort: cell.effort,
         cwd: cell.cwd,
         preset: cell.preset,
-        tasks: cell.tasks,
+        // 手动固定的类型压过自动推断：用户说「这次算什么活」时，猜错就该让位。
+        tasks: new Set([...cell.tasks, ...runtime.taskOverride]),
         actor: cell.actor,
         text: cell.text,
       }
@@ -542,8 +545,7 @@ export function apply (ctx, rawConfig = {}) {
     runtime: () => runtime,
     log,
     temp: {
-      list: () => tempSkills.map(item => ({ ...item })),
-      add: (name, content) => {
+      list: () => tempSkills.map(item => ({ ...item })),      add: (name, content) => {
         const record = {
           id: `tmp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
           name,
@@ -562,6 +564,13 @@ export function apply (ctx, rawConfig = {}) {
         const count = tempSkills.length
         tempSkills.length = 0
         return count
+      },
+    },
+    taskPin: {
+      list: () => [...runtime.taskOverride],
+      set: (list) => {
+        runtime.taskOverride = Array.isArray(list) ? [...list] : []
+        return [...runtime.taskOverride]
       },
     },
   })

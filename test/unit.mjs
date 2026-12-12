@@ -6,7 +6,7 @@
  * @module dsh-custom-skill/test/unit
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -331,6 +331,53 @@ test('store：全部条目都坏时不覆盖已有数据', async () => {
     const broken = await store.replace({ skills: [{ name: '', content: '' }] }, { revision: 1 })
     assert.equal(broken.ok, false)
     assert.equal(store.snapshot().skills[0].name, '保命')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('store：改一条规矩会把旧版本记进历史，且历史不进主库', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cskill-'))
+  try {
+    const store = createStore({ file: join(dir, 'skills.json') })
+    store.load()
+    const first = await store.replace({ ...store.snapshot(), skills: [skill({ name: '甲', content: '第一版' })] }, { revision: 0 })
+    assert.equal(first.ok, true)
+    const before = store.snapshot()
+    const changed = await store.replace({
+      ...before,
+      skills: [{ ...before.skills[0], content: '第二版' }],
+    }, { revision: before.revision })
+    assert.equal(changed.ok, true)
+
+    const history = store.history()
+    const id = before.skills[0].id
+    assert.equal(history[id].length, 1, '改一次应当只记一版')
+    assert.equal(history[id][0].content, '第一版')
+    assert.equal(store.snapshot().skills[0].content, '第二版')
+
+    const raw = JSON.parse(readFileSync(join(dir, 'skills.json'), 'utf8'))
+    assert.equal(raw.history, undefined, '主库里不该出现 history 字段')
+    assert.equal(existsSync(join(dir, 'skills.history.json')), true, '历史要单独落一个文件')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('store：停用/启用不产生新版本（历史只记内容与条件）', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cskill-'))
+  try {
+    const store = createStore({ file: join(dir, 'skills.json') })
+    store.load()
+    await store.replace({ ...store.snapshot(), skills: [skill({ name: '甲', content: '一' })] }, { revision: 0 })
+    const base = store.snapshot()
+    const next = { ...base, skills: [{ ...base.skills[0], content: '二' }] }
+    await store.replace(next, { revision: base.revision })
+    const again = store.snapshot()
+    await store.replace({ ...again, skills: [{ ...again.skills[0], enabled: false }] }, { revision: again.revision })
+    const history = store.history()[base.skills[0].id]
+    assert.equal(history.length, 1, '只有内容改动才记版本')
+    assert.equal(history[0].content, '一')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
