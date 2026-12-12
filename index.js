@@ -562,7 +562,7 @@ export function apply (ctx, rawConfig = {}) {
         return [...runtime.taskOverride]
       },
     },
-    catalog: { refresh: () => refreshCatalog(true) },
+    catalog: { refresh: () => refreshCatalog(true, true) },
   })
 
   const attachRoute = () => {
@@ -581,7 +581,8 @@ export function apply (ctx, rawConfig = {}) {
   }
 
   // ── 4. 环境清单 ────────────────────────────────────────────────
-  void refreshCatalog()
+  // 启动期**不拉目录**：llm.listModels 会去问各服务商，会话标题还要解压会话日志，
+  // 这些都是重活，曾经把 DSH 的启动拖坏过。目录只在打开设置页/面板页时按需拉。
   refreshLiveAgents()
 
   /**
@@ -626,7 +627,7 @@ export function apply (ctx, rawConfig = {}) {
    * @param {boolean} [force] 忽略缓存强制刷新。
    * @returns {Promise<object>} 目录。
    */
-  async function refreshCatalog (force = false) {
+  async function refreshCatalog (force = false, enrich = false) {
     const now = Date.now()
     if (force !== true && catalogPromise !== null && now - catalogAt < CATALOG_TTL_MS) return catalogPromise
     catalogPromise = buildCatalog({
@@ -636,8 +637,9 @@ export function apply (ctx, rawConfig = {}) {
       agents: readService(ctx, 'agents'),
       agentDefaultModel: readService(ctx, 'agentDefaultModel'),
       sessionTitle: readService(ctx, 'sessionTitle'),
-      sessionQuery: readService(ctx, 'sessionQuery'),
+      sessionQuery: enrich === true ? readService(ctx, 'sessionQuery') : undefined,
       titleCache,
+      enrichTitles: enrich === true,
     }).then(catalog => {
       runtime.catalog = catalog
       catalogAt = Date.now()

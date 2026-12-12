@@ -512,11 +512,51 @@ test('目录：会话来自工作区注册表的全部会话，活着的带标�
   assert.equal(catalog.sessions[0].id, 'session-live')
   assert.equal(catalog.sessions[0].live, true)
   assert.match(catalog.sessions[0].label, /正在干的这单/)
-  assert.match(catalog.sessions[0].label, /当前/)
+  assert.match(catalog.sessions[0].label, /进行中/)
   const old = catalog.sessions.find(item => item.id === 'session-old-2')
   assert.equal(old.group, '测试')
   assert.match(old.label, /测试/)
   assert.ok(!old.label.includes('session-old-2'), '没有标题时也不能把整串 id 摆出来')
+})
+
+test('目录：补标题只在明确要求时做，且能从冷会话折叠出标题', async () => {
+  const calls = []
+  const deps = {
+    agents: { list: () => [] },
+    workspaceRegistry: { list: () => [{ title: '开发', sessionIds: ['session-a', 'session-b'] }] },
+    sessionTitle: { get: (session) => (session?.id === 'session-a' ? { title: '修一下这个 bug' } : undefined) },
+    sessionQuery: {
+      inspectSession: async (id, read) => {
+        calls.push(id)
+        return read({ id })
+      },
+    },
+  }
+  // 不要求补标题：一次 inspect 都不该发生。
+  const light = await buildCatalog(deps)
+  assert.equal(calls.length, 0, '默认不碰 sessionQuery')
+  assert.ok(light.sessions.every(item => item.title === ''))
+
+  const enriched = await buildCatalog({ ...deps, enrichTitles: true })
+  assert.ok(calls.length >= 1, '要求补标题时才去取会话')
+  const hit = enriched.sessions.find(item => item.id === 'session-a')
+  assert.equal(hit.title, '修一下这个 bug')
+  assert.match(hit.label, /修一下这个 bug/)
+  assert.ok(!hit.label.includes('未命名会话'))
+})
+
+test('目录：inspectSession 抛错也不会拖垮整张目录', async () => {
+  const catalog = await buildCatalog({
+    agents: { list: () => [] },
+    workspaceRegistry: { list: () => [{ title: '开发', sessionIds: ['session-x'] }] },
+    sessionTitle: { get: () => ({ title: 'x' }) },
+    sessionQuery: { inspectSession: async () => { throw new Error('boom') } },
+    enrichTitles: true,
+    titleBudgetMs: 50,
+    titleCallTimeoutMs: 20,
+  })
+  assert.equal(catalog.sessions.length, 1)
+  assert.equal(catalog.sessions[0].id, 'session-x')
 })
 
 test('目录：llm 整个缺席时不抛错，只少几项', async () => {
