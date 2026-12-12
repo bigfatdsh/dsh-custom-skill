@@ -426,6 +426,22 @@ test('selfcheck：缺通道必须报红，而不是嘴硬', () => {
   }
 })
 
+test('selfcheck：Windows 路径条件不会被误报（反斜杠/正斜杠/大小写/尾斜杠）', () => {
+  const catalog = { workspaces: [{ id: 'D:\\dsh\\开发' }], models: [], presets: [] }
+  const variants = ['D:\\dsh\\开发', 'd:/dsh/开发', 'D:/dsh/开发/', 'd:\\DSH\\开发', 'D:\\dsh\\开发\\\\']
+  for (const value of variants) {
+    assert.deepEqual(
+      findStaleValues([skill({ mode: 'when', scope: { workspaces: [value] } })], catalog),
+      [],
+      `${value} 应当被判为「存在」`,
+    )
+  }
+  // 真不存在的仍然要报，别为了修误报把真警报也修没了。
+  const stale = findStaleValues([skill({ mode: 'when', scope: { workspaces: ['E:\\nope'] } })], catalog)
+  assert.equal(stale.length, 1)
+  assert.equal(stale[0].key, 'workspaces')
+})
+
 test('selfcheck：能指出指向已删除工作区的条件', () => {
   const stale = findStaleValues(
     [skill({ mode: 'when', scope: { workspaces: [join('D:', 'gone')] } })],
