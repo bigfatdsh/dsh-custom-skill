@@ -328,6 +328,12 @@ window.__ModuleLoader__.load({
     const MOUNT = 'dsh-custom-skill'
 
     /**
+     * 面板 id。侧栏图标（`sidebar.panellist` 的 id）与主面板页（`main` 的 key）
+     * 必须完全一致——DSH 的 sidebar 靠这个 id 把主面板切到对应的那一页。
+     */
+    const PANEL_KEY = 'custom-skill'
+
+    /**
      * 浏览器侧的接口前缀：跟着 document.baseURI 走，反代挂在子路径下也不会错。
      * @returns {string} 形如 `/app/dsh-custom-skill/api/`。
      */
@@ -366,7 +372,9 @@ window.__ModuleLoader__.load({
     // 样式：只用主题 token，颜色全部带兜底；类名统一 cs- 前缀
     // ══════════════════════════════════════════════════════════════
     const CSS = `
-.cs-root{--cs-fg:var(--dsw-alias-label-primary,currentColor);--cs-fg2:var(--dsw-alias-label-secondary,rgba(127,127,127,.95));--cs-line:var(--dsw-alias-border-l1,rgba(128,128,128,.22));--cs-line2:var(--dsw-alias-border-l2,rgba(128,128,128,.42));--cs-surface:var(--dsw-alias-bg-layer-1,transparent);--cs-surface2:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.07));--cs-brand:var(--dsw-alias-brand-primary,#247bbf);--cs-ok:var(--dsw-alias-state-success-primary,#2fa36b);--cs-warn:var(--dsw-alias-state-warn-primary,#d99a2b);--cs-err:var(--dsw-alias-state-error-primary,#d1493f);color:var(--cs-fg);display:flex;flex-direction:column;gap:16px;font-size:13px;line-height:1.55;min-width:0;max-width:100%;box-sizing:border-box}
+.cs-root{--cs-fg:currentColor;--cs-fg2:color-mix(in srgb,currentColor 72%,transparent);--cs-line:color-mix(in srgb,currentColor 16%,transparent);--cs-line2:color-mix(in srgb,currentColor 30%,transparent);--cs-surface:color-mix(in srgb,currentColor 4%,transparent);--cs-surface2:color-mix(in srgb,currentColor 9%,transparent);--cs-brand:#247bbf;--cs-ok:#157347;--cs-warn:#8a5a00;--cs-err:#b3261e;--cs-solid:#ffffff;color:var(--cs-fg);display:flex;flex-direction:column;gap:16px;font-size:13px;line-height:1.55;min-width:0;max-width:100%;box-sizing:border-box}
+.cs-root[data-tone="dark"]{--cs-solid:#23262b;--cs-ok:#3fae74;--cs-warn:#c99a3e;--cs-err:#e06a60}
+.cs-root[data-tone="dark"] .cs-check-mark{color:#111827}
 .cs-root *,.cs-root *::before,.cs-root *::after{box-sizing:border-box}
 .cs-root :focus-visible{outline:2px solid var(--cs-brand);outline-offset:2px;border-radius:6px}
 .cs-root p{margin:0}
@@ -487,6 +495,30 @@ window.__ModuleLoader__.load({
 @keyframes cs-shimmer{from{background-position:180% 0}to{background-position:-60% 0}}
 @media (prefers-reduced-motion:reduce){.cs-skel{animation:none}.cs-switch::after{transition:none}}
 @media (max-width:720px){.cs-root{gap:13px}.cs-title{font-size:16px}.cs-dialog{max-height:92vh}.cs-cond-head{flex-wrap:wrap}.cs-cond-name{min-width:0}.cs-scrim{padding:8px}}
+
+/* ── 主题安全层 ─────────────────────────────────────────────────────
+   上一版的教训：拿 var(--dsw-alias-xxx, 兜底) 猜主题 token 名，猜错就塌成
+   透明底 + 继承字色，浅色主题下直接白底白字。
+   这里改成两条铁律：
+     1. 文本、分隔线、底色一律从 currentColor 派生 —— 宿主给什么颜色就跟着走，
+        深色/浅色/跟随系统天然都对，结构上不可能出现同色叠同色；
+     2. 只有「实心表面」与三个状态色是固定值，深浅两套挂在 data-tone 上，
+        由组件挂载时用 getComputedStyle 实测后打标（见 useTone）。
+   三个状态色只用于边线、圆点、徽标填充，绝不拿来当正文颜色。 */
+.cs-btn.is-danger{color:inherit;border-color:var(--cs-err)}
+.cs-btn.is-danger:hover:not([disabled]){background:var(--cs-err);border-color:var(--cs-err);color:#fff}
+.cs-banner.is-error{color:inherit;border-color:var(--cs-err)}
+.cs-chip.is-warn{color:inherit;border-color:var(--cs-warn)}
+.cs-tag.is-brand{color:inherit;border-color:color-mix(in srgb,currentColor 45%,transparent)}
+.cs-chip-in{color:inherit;border-color:color-mix(in srgb,currentColor 55%,transparent)}
+.cs-dialog{background:var(--cs-solid);color:var(--cs-fg)}
+.cs-menu-list,.cs-pop-list,.cs-toast{background:var(--cs-solid);color:var(--cs-fg)}
+.cs-root.cs-page{padding:18px 20px 24px;gap:14px;min-height:100%}
+.cs-page-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid var(--cs-line);flex:none}
+.cs-page-title{font-size:16px;font-weight:650;letter-spacing:.1px}
+.cs-page .cs-sheet-body{padding:0;overflow:visible;flex:1;min-height:0}
+.cs-side-icon{display:inline-flex;align-items:center;justify-content:center;color:inherit;line-height:0}
+.cs-side-icon[data-active="false"]{opacity:.72}
 `
 
     // ══════════════════════════════════════════════════════════════
@@ -1054,6 +1086,7 @@ window.__ModuleLoader__.load({
     function CustomSkillSection (props) {
       const ctx = props.ctx
       const t = useMemo(() => makeT(ctx), [ctx])
+      const tone = useTone()
       const [snapshot, setSnapshot] = useState(null)
       const [phase, setPhase] = useState('loading')
       const [loadError, setLoadError] = useState(null)
@@ -1400,7 +1433,7 @@ window.__ModuleLoader__.load({
 
       // ── 渲染 ───────────────────────────────────────────────────
       if (phase === 'loading') {
-        return h('section', { className: 'cs-root', 'aria-busy': 'true' },
+        return h('section', { className: 'cs-root', 'data-tone': tone, 'aria-busy': 'true' },
           h('style', {}, CSS),
           h('div', { className: 'cs-head' },
             h('div', { className: 'cs-title-row' }, h('span', { className: 'cs-title' }, t('title'))),
@@ -1412,7 +1445,7 @@ window.__ModuleLoader__.load({
       }
 
       if (phase === 'error') {
-        return h('section', { className: 'cs-root' },
+        return h('section', { className: 'cs-root', 'data-tone': tone },
           h('style', {}, CSS),
           h('div', { className: 'cs-head' },
             h('div', { className: 'cs-title-row' }, h('span', { className: 'cs-title' }, t('title'))),
@@ -1428,7 +1461,7 @@ window.__ModuleLoader__.load({
         )
       }
 
-      return h('section', { className: 'cs-root' },
+      return h('section', { className: 'cs-root', 'data-tone': tone },
         h('style', {}, CSS),
         h('header', { className: 'cs-head' },
           h('div', { className: 'cs-title-row' },
@@ -1577,10 +1610,6 @@ window.__ModuleLoader__.load({
     // 侧栏页（与设置页分工：这里看「这一轮发生了什么」，不编辑规矩库）
     // ══════════════════════════════════════════════════════════════
     const PANEL_CSS = `
-.cs-panel-scrim{position:fixed;inset:0;z-index:55;display:flex;align-items:stretch;justify-content:center;background:rgba(0,0,0,.34);padding:clamp(8px,3vh,28px)}
-.cs-sheet{width:min(980px,100%);display:flex;flex-direction:column;border-radius:14px;border:1px solid var(--cs-line2);background:var(--dsw-alias-bg-base,var(--dsw-alias-bg-layer-1,transparent));color:var(--cs-fg);box-shadow:0 26px 70px rgba(0,0,0,.34);overflow:hidden}
-.cs-sheet-head{display:flex;align-items:center;gap:10px;padding:12px 15px;border-bottom:1px solid var(--cs-line);flex:none}
-.cs-sheet-title{font-weight:650;font-size:15px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cs-sheet-body{flex:1;overflow:auto;padding:14px 15px;display:flex;flex-direction:column;gap:14px;min-height:0}
 .cs-dot{width:8px;height:8px;border-radius:50%;flex:none;display:inline-block}
 .cs-dot[data-state="ok"]{background:var(--cs-ok)}
@@ -1605,65 +1634,88 @@ window.__ModuleLoader__.load({
 .cs-side-btn .cs-side-dot{position:absolute;bottom:1px;right:1px;width:7px;height:7px;border-radius:50%;border:1.5px solid var(--dsw-alias-bg-base,#fff)}
 `
 
-    /** 侧栏页开关：一个极小的订阅式状态，两个组件共享。 */
-    const panelState = {
-      open: false,
-      listeners: new Set(),
-      set (next) {
-        this.open = next
-        for (const listener of [...this.listeners]) {
-          try {
-            listener()
-          } catch {
-            // 单个订阅者出错不影响其它。
-          }
+    /**
+     * 实测宿主当前是深色还是浅色。
+     *
+     * 不猜 token 名，也不信 `prefers-color-scheme`（DSH 允许主题与系统不同步），
+     * 直接读 body 的实际计算色，按亮度判定。主题切换时通过监听
+     * documentElement 的属性变化重测，所以「跟随系统」和「手动切主题」都跟得上。
+     *
+     * @returns {'light' | 'dark'} 明暗。
+     */
+    function detectTone () {
+      try {
+        const raw = getComputedStyle(document.body).color
+        const parts = raw.match(/-?\d+(?:\.\d+)?/gu)
+        if (parts !== null && parts.length >= 3) {
+          const [r, g, b] = parts.map(Number)
+          const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+          // 正文颜色是深色 → 宿主处在浅色主题（深色字配浅底）；反之是深色主题。
+          return luminance > 128 ? 'dark' : 'light'
         }
-      },
-      subscribe (listener) {
-        this.listeners.add(listener)
-        return () => this.listeners.delete(listener)
-      },
+      } catch {
+        // 读不到就按浅色处理：白色实心表面 + 继承字色仍然可读。
+      }
+      return 'light'
     }
 
     /**
-     * 侧栏底部的小图标：点开侧栏页。
-     * @param {object} props 属性。
-     * @returns {object} 元素。
+     * 订阅宿主的明暗。
+     * @returns {'light' | 'dark'} 当前明暗。
      */
-    function makeSidebarAction (ctx) {
-      const t = makeT(ctx)
-      return function SidebarAction (props) {
-        const [count, setCount] = useState(0)
-        useEffect(() => {
-          let alive = true
-          const load = async () => {
-            try {
-              const payload = await api('live', { method: 'POST', body: {} })
-              if (alive && payload?.budget !== undefined) setCount(payload.included?.length ?? 0)
-            } catch {
-              // 读不到就不显示数字。
-            }
-          }
-          void load()
-          const timer = setInterval(() => { void load() }, 20000)
-          return () => {
-            alive = false
-            clearInterval(timer)
-          }
-        }, [])
-        return h('button', {
-          type: 'button',
-          className: 'cs-side-btn',
-          title: t('nav'),
-          'aria-label': t('nav'),
-          onClick: () => panelState.set(true),
-        },
-        h('svg', { viewBox: '0 0 24 24', width: 18, height: 18, 'aria-hidden': 'true', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round' },
+    function useTone () {
+      const [tone, setTone] = useState(detectTone)
+      useEffect(() => {
+        let alive = true
+        const sync = () => {
+          if (alive) setTone(detectTone())
+        }
+        sync()
+        const observer = new MutationObserver(sync)
+        try {
+          observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-scheme'] })
+          if (document.body !== null) observer.observe(document.body, { attributes: true, attributeFilter: ['class', 'style'] })
+        } catch {
+          // 观察不到就只在挂载时判定一次。
+        }
+        const media = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null
+        media?.addEventListener?.('change', sync)
+        return () => {
+          alive = false
+          observer.disconnect()
+          media?.removeEventListener?.('change', sync)
+        }
+      }, [])
+      return tone
+    }
+
+    /**
+     * 侧栏左上按钮区里的那枚图标。
+     *
+     * 按钮的排布、悬停、选中、窄栏折叠全部由 sidebar 自己负责——插件只交一枚
+     * `size` 见方的图标，颜色只用 currentColor，所以它天然跟随系统主题，
+     * 不需要照着邻居描一套配色。选中时用 `active` 加粗笔画，而不是自造强调色。
+     *
+     * @returns {Function} 图标组件。
+     */
+    function makePanelIcon () {
+      return function PanelIcon (props) {
+        const size = typeof props?.size === 'number' && props.size > 0 ? props.size : 20
+        const active = props?.active === true
+        return h('span', { className: 'cs-side-icon', 'data-active': active ? 'true' : 'false', 'aria-hidden': 'true' },
+          h('svg', {
+            viewBox: '0 0 24 24',
+            width: size,
+            height: size,
+            fill: 'none',
+            stroke: 'currentColor',
+            strokeWidth: active ? 2 : 1.7,
+            strokeLinecap: 'round',
+            strokeLinejoin: 'round',
+          },
           h('rect', { x: 4.5, y: 3.5, width: 15, height: 17, rx: 3 }),
-          h('path', { d: 'M8.5 8.5h7M8.5 12h7M8.5 15.5h4' }),
-        ),
-        count > 0 ? h('span', { className: 'cs-side-badge' }, String(count)) : null,
-        props?.wide === false ? null : null,
+          h('path', { d: 'M8.5 8.5h7M8.5 12h7M8.5 15.5h4.5' }),
+          ),
         )
       }
     }
@@ -1676,7 +1728,7 @@ window.__ModuleLoader__.load({
     function makeSkillPanel (ctx) {
       const t = makeT(ctx)
       return function SkillPanel () {
-        const [open, setOpen] = useState(panelState.open)
+        const tone = useTone()
         const [payload, setPayload] = useState(null)
         const [live, setLive] = useState(null)
         const [busy, setBusy] = useState(false)
@@ -1684,8 +1736,6 @@ window.__ModuleLoader__.load({
         const [nameDraft, setNameDraft] = useState('')
         const [contentDraft, setContentDraft] = useState('')
         const [showExcluded, setShowExcluded] = useState(false)
-
-        useEffect(() => panelState.subscribe(() => setOpen(panelState.open)), [])
 
         const refresh = useCallback(async () => {
           try {
@@ -1701,16 +1751,8 @@ window.__ModuleLoader__.load({
         }, [])
 
         useEffect(() => {
-          if (!open) return () => {}
           void refresh()
-          const onKey = (event) => {
-            if (event.key === 'Escape') panelState.set(false)
-          }
-          document.addEventListener('keydown', onKey)
-          return () => document.removeEventListener('keydown', onKey)
-        }, [open, refresh])
-
-        if (!open) return null
+        }, [refresh])
 
         const state = payload?.state ?? null
         const temp = Array.isArray(payload?.temp) ? payload.temp : []
@@ -1770,16 +1812,14 @@ window.__ModuleLoader__.load({
           }
         }
 
-        return h('div', { className: 'cs-root' },
+        return h('section', { className: 'cs-root cs-page', 'data-tone': tone, 'aria-label': t('title') },
+          h('style', {}, CSS),
           h('style', {}, PANEL_CSS),
-          h('div', { className: 'cs-panel-scrim', onMouseDown: (event) => { if (event.target === event.currentTarget) panelState.set(false) } },
-            h('div', { className: 'cs-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('title') },
-              h('div', { className: 'cs-sheet-head' },
-                h('span', { className: 'cs-dot', 'data-state': healthy ? (globalOn ? 'ok' : 'off') : 'warn', title: healthy ? t('checkPass') : t('checkWarn') }),
-                h('strong', { className: 'cs-sheet-title' }, t('title')),
-                h('span', { className: 'cs-chip' }, globalOn ? t('globalOn') : t('globalOff')),
-                h('button', { type: 'button', className: 'cs-btn is-ghost is-icon', 'aria-label': t('cancel'), onClick: () => panelState.set(false) }, '✕'),
-              ),
+          h('div', { className: 'cs-page-head' },
+            h('span', { className: 'cs-dot', 'data-state': healthy ? (globalOn ? 'ok' : 'off') : 'warn', title: healthy ? t('checkPass') : t('checkWarn') }),
+            h('strong', { className: 'cs-page-title' }, t('title')),
+            h('span', { className: 'cs-chip' }, globalOn ? t('globalOn') : t('globalOff')),
+          ),
               h('div', { className: 'cs-sheet-body' },
                 error === null ? null : h('div', { className: 'cs-banner is-error' }, h('div', { className: 'cs-banner-body' }, h('strong', {}, t('loadFailed')), h('span', {}, error))),
                 lastAssembly === null
@@ -1873,8 +1913,6 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'cs-spacer' }),
                 h('span', { className: 'cs-note' }, `${t('attachOk', { n: runtime.attachedAgents?.length ?? 0 })} · ${lastAssembly?.at !== null && lastAssembly?.at !== undefined ? new Date(lastAssembly.at).toLocaleTimeString() : '—'}`),
               ),
-            ),
-          ),
         )
       }
     }
@@ -1887,7 +1925,7 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply (ctx) {
         const t = makeT(ctx)
-        const SidebarAction = makeSidebarAction(ctx)
+        const PanelIcon = makePanelIcon()
         const SkillPanel = makeSkillPanel(ctx)
 
         /** 三个挂载点互相独立：任何一个槽位缺席，另外两个照常。 */
@@ -1899,11 +1937,11 @@ window.__ModuleLoader__.load({
           }
         }
 
-        // 设置页：规矩库的完整编辑器。
+        // ① 设置页：规矩库的完整编辑器。
         mount('settings.section', () => ctx.slots.register(
           {
             name: 'settings.section',
-            id: 'custom-skill',
+            id: PANEL_KEY,
             order: 12,
             label: () => t('nav'),
           },
@@ -1912,24 +1950,22 @@ window.__ModuleLoader__.load({
           },
         ))
 
-        // 侧栏底部：一枚图标，点开「现场」页。
-        mount('sidebar.footer.action', () => ctx.slots.register(
+        // ② 左上按钮区里的一枚面板图标。
+        //    按钮的画法、悬停、选中、窄栏折叠全归 sidebar，插件只交图标；
+        //    id 必须与下面 main 的 key 完全一致。
+        mount('sidebar.panellist', () => ctx.slots.register(
           {
-            name: 'sidebar.footer.action',
-            id: 'custom-skill',
-            order: 20,
+            name: 'sidebar.panellist',
+            id: PANEL_KEY,
+            order: 15,
             label: () => t('nav'),
           },
-          SidebarAction,
+          PanelIcon,
         ))
 
-        // 现场页本体：挂在整帧浮层里，关着的时候什么都不渲染。
-        mount('shell.overlay', () => ctx.slots.register(
-          {
-            name: 'shell.overlay',
-            id: 'custom-skill-panel',
-            order: 900,
-          },
+        // ③ 主面板里的「这一轮」页：真换页，不是浮层。
+        mount('main', () => ctx.slots.register(
+          { name: 'main', key: PANEL_KEY },
           SkillPanel,
         ))
       },
