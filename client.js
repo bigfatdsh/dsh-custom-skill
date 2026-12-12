@@ -29,6 +29,9 @@ window.__ModuleLoader__.load({
         loadFailed: '读不到规矩库',
         loadFailedHint: '宿主侧的设置页通道没有响应。模型侧的注入可能仍然正常，但这里改不了东西。',
         retry: '重试',
+        crashTitle: '这一页出错了',
+        crashHint: '页面本身还在，是插件在这一页渲染时抛了异常。点「重试」可以重来；如果反复出现，把下面这句话发给我。',
+        crashUnknown: '未知错误',
         total: '条规矩',
         enabledCount: '条生效',
         chars: '字/轮',
@@ -167,6 +170,9 @@ window.__ModuleLoader__.load({
         loadFailed: 'Cannot read the rulebook',
         loadFailedHint: 'The settings channel on the host did not answer. Injection may still work, but nothing can be edited here.',
         retry: 'Retry',
+        crashTitle: 'This page crashed',
+        crashHint: 'The page itself is fine — the plugin threw while rendering this view. Press Retry; if it keeps happening, send me the message below.',
+        crashUnknown: 'Unknown error',
         total: 'rules',
         enabledCount: 'active',
         chars: 'chars/turn',
@@ -627,32 +633,61 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 从客户端快照里把「会话 id → 标题」捞出来。
+     * 插槽错误边界。
      *
-     * 宿主只给活着的会话标题（`sessionTitle.get` 吃的是 Session 对象），历史会话拿不到。
-     * 而侧栏那份快照里是有标题的，所以这里做一次**结构无关**的深扫：
-     * 只认「带 session- 开头的 id + 字符串标题」这种形状，形状对不上就什么都不做。
-     *
-     * @param {unknown} node 快照根。
-     * @param {Map<string, string>} sink 收集器。
-     * @param {number} depth 递归深度。
-     * @returns {void}
+     * 硬约束（0.1.5 事故换来的）：DSH 的插槽组件一旦在渲染中抛错，条目不会消失，
+     * 而是被折叠成 `active: false`——用户看到的是「这一页凭空没了」。
+     * 任何贡献进插槽的组件都必须包在这里面，最坏情况是显示「出错了」，不是静默消失。
      */
-    function collectSessionTitles (node, sink, depth = 0) {
-      if (node === null || typeof node !== 'object' || depth > 6) return
-      if (Array.isArray(node)) {
-        for (const item of node) collectSessionTitles(item, sink, depth + 1)
-        return
+    class SlotBoundary extends React.Component {
+      constructor (props) {
+        super(props)
+        this.state = { failed: false, message: '' }
       }
-      try {
-        const id = typeof node.id === 'string' ? node.id : (typeof node.sessionId === 'string' ? node.sessionId : '')
-        const title = typeof node.title === 'string' ? node.title : (typeof node.name === 'string' ? node.name : '')
-        if (id.startsWith('session-') && title !== '' && !sink.has(id)) sink.set(id, title)
-        for (const value of Object.values(node)) {
-          if (value !== null && typeof value === 'object') collectSessionTitles(value, sink, depth + 1)
-        }
-      } catch {
-        // 快照里有 getter 抛错也照常继续。
+
+      static getDerivedStateFromError (error) {
+        return { failed: true, message: error instanceof Error ? error.message : String(error) }
+      }
+
+      componentDidCatch (error) {
+        // 控制台留证据，页面上给用户一句人话。
+        console.warn('[custom-skill] UI crashed:', error)
+      }
+
+      render () {
+        if (this.state.failed !== true) return this.props.children
+        return typeof this.props.fallback === 'function'
+          ? this.props.fallback(this.state.message)
+          : null
+      }
+    }
+
+    /**
+     * 把一个插槽组件包上错误边界，并提供「重试」。
+     * @param {Function} Component 插槽组件。
+     * @param {Function} t 翻译函数。
+     * @returns {Function} 包装后的组件。
+     */
+    function guarded (Component, t) {
+      return function GuardedSlot (props) {
+        const [attempt, setAttempt] = useState(0)
+        const fallback = (message) => h('section', { className: 'cs-root', 'data-tone': 'light' },
+          h('style', {}, CSS),
+          h('div', { className: 'cs-banner is-error' },
+            h('div', { className: 'cs-banner-body' },
+              h('strong', {}, t('crashTitle')),
+              h('span', {}, t('crashHint')),
+              h('span', { className: 'cs-check-detail' }, message === '' ? t('crashUnknown') : message),
+            ),
+            h('button', {
+              type: 'button',
+              className: 'cs-btn',
+              onClick: () => setAttempt(attempt + 1),
+            }, t('retry')),
+          ),
+        )
+        // key 变化会重建边界，等于「重试」时清掉失败状态。
+        return h(SlotBoundary, { key: attempt, fallback }, h(Component, props))
       }
     }
 
@@ -826,7 +861,7 @@ window.__ModuleLoader__.load({
      * @returns {object} 元素。
      */
     function EditorDialog (props) {
-      const { t, draft, setDraft, catalog, meta, sessionTitles, onCancel, onSave, saving, isNew } = props
+      const { t, draft, setDraft, catalog, meta, onCancel, onSave, saving, isNew } = props
       const [touched, setTouched] = useState(false)
       const [warned, setWarned] = useState(false)
       const rootRef = useRef(null)
@@ -890,8 +925,8 @@ window.__ModuleLoader__.load({
           const id = String(item?.id ?? '')
           const group = String(item?.group ?? '')
           const live = item?.live === true
-          const title = sessionTitles instanceof Map ? (sessionTitles.get(id) ?? '') : ''
-          const head = title !== '' ? title : String(item?.title ?? '') !== '' ? String(item.title) : `未命名会话 · ${id.slice(-4)}`
+          const title = String(item?.title ?? '')
+          const head = title !== '' ? title : `未命名会话 · ${id.slice(-4)}`
           return { value: id, label: `${group === '' ? '' : `${group} · `}${head}${live ? '（当前）' : ''}` }
         }).filter(item => item.value !== ''),
         tasks: toOptions((meta?.tasks ?? []).map(kind => ({
@@ -899,7 +934,7 @@ window.__ModuleLoader__.load({
           label: currentLang(props.ctx) === 'en' ? kind.en : kind.zh,
         }))),
         keywords: [],
-      }), [catalog, meta, props.ctx, sessionTitles])
+      }), [catalog, meta, props.ctx])
 
       const contentLength = charCount(draft.content)
       const maxContent = meta?.limits?.maxContent ?? 20000
@@ -1316,14 +1351,6 @@ window.__ModuleLoader__.load({
       const ctx = props.ctx
       const t = useMemo(() => makeT(ctx), [ctx])
       const tone = useTone()
-      // 侧栏快照：宿主不给历史会话的标题，这里从客户端那份里补（取不到就什么都不做）。
-      const sessionsSnapshot = typeof props.useSessions === 'function' ? props.useSessions() : null
-      const sessionTitles = useMemo(() => {
-        /** @type {Map<string, string>} */
-        const map = new Map()
-        collectSessionTitles(sessionsSnapshot, map)
-        return map
-      }, [sessionsSnapshot])
       const [snapshot, setSnapshot] = useState(null)
       const [phase, setPhase] = useState('loading')
       const [loadError, setLoadError] = useState(null)
@@ -1878,7 +1905,6 @@ window.__ModuleLoader__.load({
             setDraft: (updater) => setEditor(current => (current === null ? current : { ...current, draft: typeof updater === 'function' ? updater(current.draft) : updater })),
             catalog,
             meta,
-            sessionTitles,
             isNew: editor.isNew,
             saving,
             onCancel: () => setEditor(null),
@@ -2289,9 +2315,9 @@ window.__ModuleLoader__.load({
             order: 12,
             label: () => t('nav'),
           },
-          function CustomSkillPage (props) {
+          guarded(function CustomSkillPage (props) {
             return h(CustomSkillSection, { ...props, ctx })
-          },
+          }, t),
         ))
 
         // ② 左上按钮区里的一枚面板图标。
@@ -2310,7 +2336,7 @@ window.__ModuleLoader__.load({
         // ③ 主面板里的「这一轮」页：真换页，不是浮层。
         mount('main', () => ctx.slots.register(
           { name: 'main', key: PANEL_KEY },
-          SkillPanel,
+          guarded(SkillPanel, t),
         ))
       },
     }

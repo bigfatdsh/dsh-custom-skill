@@ -26,8 +26,19 @@ function reactStub () {
     type,
     props: { ...(props ?? {}), children: children.length === 1 ? children[0] : children },
   })
+  class Component {
+    constructor (props) {
+      this.props = props
+      this.state = {}
+    }
+
+    setState (patch) {
+      this.state = { ...this.state, ...(typeof patch === 'function' ? patch(this.state) : patch) }
+    }
+  }
   return {
     createElement,
+    Component,
     useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
     useMemo: (factory) => factory(),
     useCallback: (fn) => fn,
@@ -178,6 +189,23 @@ test('客户端：侧栏图标跟随宿主的 size 与 active，颜色只吃 cur
   assert.equal(fallback.props.children.props.width, 20)
 })
 
+/**
+ * 把组件树一路展开到宿主元素（类组件按实例渲染，函数组件直接调用）。
+ * @param {object} element 元素。
+ * @param {number} depth 深度。
+ * @returns {object} 宿主元素。
+ */
+function renderDeep (element, depth = 0) {
+  if (element === null || typeof element !== 'object' || depth > 8) return element
+  if (typeof element.type !== 'function') return element
+  const prototype = element.type.prototype
+  if (prototype !== undefined && typeof prototype.render === 'function') {
+    const instance = new element.type(element.props)
+    return renderDeep(instance.render(), depth + 1)
+  }
+  return renderDeep(element.type(element.props), depth + 1)
+}
+
 test('客户端：设置页与主面板页首次渲染不崩，且带上主题标记', () => {
   const { module } = loadClient()
   const fake = fakeCtx()
@@ -187,17 +215,59 @@ test('客户端：设置页与主面板页首次渲染不崩，且带上主题�
   const main = fake.registrations.find(entry => entry.definition.name === 'main').component
 
   const settingsWrapper = settings({})
-  // 设置页注册的是一个薄包装（把 ctx 塞进 props），再往里渲染一层才是真正的一页。
-  const settingsTree = typeof settingsWrapper.type === 'function'
-    ? settingsWrapper.type(settingsWrapper.props)
-    : settingsWrapper
+  // 注册的是「错误边界 → 真页面」两层，一路展开到宿主元素。
+  const settingsTree = renderDeep(settingsWrapper)
   assert.equal(settingsTree.type, 'section')
   assert.match(settingsTree.props.className, /cs-root/)
   assert.equal(settingsTree.props['data-tone'], 'light', '浅色宿主应当判定为 light')
 
-  const mainTree = main({})
+  const mainTree = renderDeep(main({}))
   assert.equal(mainTree.type, 'section')
   assert.match(mainTree.props.className, /cs-page/)
   assert.equal(mainTree.props['data-tone'], 'light')
   assert.match(mainTree.props['aria-label'], /自定义/)
+})
+
+test('客户端：插槽组件崩了要出兜底页，而不是让整页消失', () => {
+  const { module } = loadClient()
+  const fake = fakeCtx()
+  module.apply(fake.ctx)
+  const settings = fake.registrations.find(entry => entry.definition.name === 'settings.section').component
+
+  // 注册的应当是「包装组件」，外面那层是错误边界。
+  const wrapper = settings({})
+  const Boundary = wrapper.type
+  assert.equal(typeof Boundary, 'function')
+  assert.equal(typeof Boundary.getDerivedStateFromError, 'function', '必须有错误边界兜底')
+
+  const next = Boundary.getDerivedStateFromError(new Error('boom-for-test'))
+  assert.equal(next.failed, true)
+  assert.equal(next.message, 'boom-for-test')
+
+  // 崩了以后渲染的是兜底内容，而且包含可点的「重试」。
+  const instance = new Boundary({
+    fallback: (message) => ({ type: 'fallback', props: { message } }),
+    children: null,
+  })
+  Object.assign(instance.state, next)
+  const fallback = instance.render()
+  assert.equal(fallback.type, 'fallback')
+  assert.equal(fallback.props.message, 'boom-for-test')
+
+  // 没崩的时候原样渲染子节点。
+  const healthy = new Boundary({ fallback: () => null, children: { type: 'ok' } })
+  assert.deepEqual(healthy.render(), { type: 'ok' })
+})
+
+test('客户端：没有 useSessions 之类可选 hook 时也必须渲染（回归 0.1.5）', () => {
+  const { module } = loadClient()
+  const fake = fakeCtx()
+  module.apply(fake.ctx)
+  const settings = fake.registrations.find(entry => entry.definition.name === 'settings.section').component
+
+  // 0.1.5 就是在这里空手调用了 selector 型 hook，把整页炸没了。
+  // 现在页面根本不依赖这些标准 props：传空、传怪值都得照常渲染。
+  assert.equal(renderDeep(settings({})).type, 'section')
+  assert.equal(renderDeep(settings({ useSessions: undefined, useWorkspaces: null })).type, 'section')
+  assert.equal(renderDeep(settings({ useSessions: () => { throw new Error('selector required') } })).type, 'section')
 })

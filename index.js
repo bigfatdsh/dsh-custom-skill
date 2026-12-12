@@ -222,6 +222,8 @@ export function apply (ctx, rawConfig = {}) {
   /** 目录缓存：一次构建的 Promise 与时间戳。 */
   let catalogPromise = null
   let catalogAt = 0
+  /** 历史会话标题缓存：宿主拉一次，之后复用（标题很少变）。 */
+  const titleCache = new Map()
 
   /**
    * 构建一份当前生效的状态快照。
@@ -634,6 +636,8 @@ export function apply (ctx, rawConfig = {}) {
       agents: readService(ctx, 'agents'),
       agentDefaultModel: readService(ctx, 'agentDefaultModel'),
       sessionTitle: readService(ctx, 'sessionTitle'),
+      sessionQuery: readService(ctx, 'sessionQuery'),
+      titleCache,
     }).then(catalog => {
       runtime.catalog = catalog
       catalogAt = Date.now()
