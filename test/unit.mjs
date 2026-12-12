@@ -22,7 +22,8 @@ import {
   normalizeText,
   TASK_KINDS,
 } from '../lib/model.js'
-import { matchCondition, matchSkill, normPath, resolveSkills } from '../lib/match.js'
+import { matchCondition, matchSkill, normPath, emptyEnv, resolveSkills } from '../lib/match.js'
+import { buildCatalog } from '../lib/catalog.js'
 import { composeBlock, measure, skillCost } from '../lib/compose.js'
 import { inferTasks, tasksFromTools } from '../lib/tasks.js'
 import { createStore } from '../lib/store.js'
@@ -446,6 +447,74 @@ test('selfcheck：能发现「必须用 X」与「不要用 X」的矛盾', () =
 test('任务词表没有重复 id', () => {
   const ids = TASK_KINDS.map(kind => kind.id)
   assert.equal(new Set(ids).size, ids.length)
+})
+
+test('目录：优先问实时服务商，并带上服务商前缀', async () => {
+  const calls = []
+  const llm = {
+    listProviders: () => [{ id: 'p1', name: 'P1' }],
+    listModels: async (id) => {
+      calls.push(id)
+      return [{ id: 'm1', name: 'M1' }]
+    },
+  }
+  const catalog = await buildCatalog({
+    llm,
+    agents: { list: () => [] },
+    workspaceRegistry: { list: () => [{ path: 'D:\\w', title: 'W' }] },
+    agentPresets: { list: async () => [{ id: 'std', name: '标准' }] },
+  })
+  assert.deepEqual(calls, ['p1'])
+  assert.equal(catalog.models[0].id, 'p1/m1')
+  assert.equal(catalog.models[0].label, 'p1 · M1')
+  assert.equal(catalog.workspaces[0].id, 'D:\\w')
+  assert.equal(catalog.presets[0].label, '标准')
+})
+
+test('目录：单个服务商列模型失败不影响其它', async () => {
+  const llm = {
+    listProviders: () => [{ id: 'bad' }, { id: 'good' }],
+    listModels: async (id) => {
+      if (id === 'bad') throw new Error('boom')
+      return [{ id: 'm' }]
+    },
+  }
+  const catalog = await buildCatalog({ llm })
+  assert.equal(catalog.models.length, 1)
+  assert.equal(catalog.models[0].id, 'good/m')
+})
+
+test('目录：实时服务商为空时回落可配置服务商，并从模型对象里收思考深度', async () => {
+  const llm = {
+    listProviders: () => [],
+    listConfigurableProviders: () => [{ provider: 'cfg', displayName: 'Cfg' }],
+    listModels: async () => [{ id: 'm', name: 'M', reasoningEfforts: ['low', 'high'] }],
+  }
+  const catalog = await buildCatalog({ llm })
+  assert.equal(catalog.models[0].id, 'cfg/m')
+  assert.deepEqual(catalog.efforts.map(entry => entry.id), ['high', 'low'])
+})
+
+test('目录：llm 整个缺席时不抛错，只少几项', async () => {
+  const catalog = await buildCatalog({})
+  assert.deepEqual(catalog.models, [])
+  assert.deepEqual(catalog.workspaces, [])
+  assert.deepEqual(catalog.presets, [])
+})
+
+test('匹配：模型条件支持「服务商/模型」与裸模型名两种写法', () => {
+  const env = { ...emptyEnv(), model: 'm1', provider: 'p1' }
+  assert.equal(matchCondition('models', ['p1/m1'], env).pass, true)
+  assert.equal(matchCondition('models', ['p2/m1'], env).pass, false)
+  assert.equal(matchCondition('models', ['m1'], env).pass, true)
+  assert.equal(matchCondition('models', ['p1/m2'], env).pass, false)
+})
+
+test('匹配：会话条件按 id 命中，不知道会话时不命中', () => {
+  const env = { ...emptyEnv(), sessionId: 'session-a' }
+  assert.equal(matchCondition('sessions', ['session-a'], env).pass, true)
+  assert.equal(matchCondition('sessions', ['session-b'], env).pass, false)
+  assert.equal(matchCondition('sessions', ['session-a'], emptyEnv()).pass, false)
 })
 
 // ═══════════════════════════════════════════════════════════════

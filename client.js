@@ -78,10 +78,12 @@ window.__ModuleLoader__.load({
         modeWhenHint: '只在合适的时候带上，省字数也省得跑偏。',
         conditions: '生效条件',
         conditionsHint: '设了的条件必须全部满足；一组里勾多个是「任意一个」；不设就是「不限」。',
+        effortHint: '思考深度：列表里是实际用过的值。宿主没把完整枚举开放给插件，其余值可以在「+ 添加」里直接手填，填错只会让这一条不命中。',
         cModel: '模型',
         cEffort: '思考深度',
         cWorkspace: '工作区',
         cPreset: 'Agent 预设',
+        cSession: '会话',
         cTask: '任务类型',
         cKeyword: '关键词',
         cActor: '对谁生效',
@@ -216,10 +218,12 @@ window.__ModuleLoader__.load({
         modeWhenHint: 'Load it only where it belongs: fewer characters and fewer stray instructions.',
         conditions: 'Conditions',
         conditionsHint: 'Every condition you set must match; several values inside one group mean “any of them”; leave a group empty for “any”.',
+        effortHint: 'Reasoning effort: the list holds values actually used so far. DSH does not expose the full enumeration to plugins, so type any other value via “Add”; a wrong value simply never matches.',
         cModel: 'Model',
         cEffort: 'Reasoning effort',
         cWorkspace: 'Workspace',
         cPreset: 'Agent preset',
+        cSession: 'Session',
         cTask: 'Task kind',
         cKeyword: 'Keywords',
         cActor: 'Applies to',
@@ -577,15 +581,33 @@ window.__ModuleLoader__.load({
       return text === undefined || text === null ? 0 : [...String(text)].length
     }
 
-    /** 条件键与文案 key 的对应。 */
+    /** 条件键与文案 key 的对应。顺序即编辑弹窗里的顺序。 */
     const CONDITION_META = [
       { key: 'models', label: 'cModel' },
       { key: 'efforts', label: 'cEffort' },
       { key: 'workspaces', label: 'cWorkspace' },
       { key: 'presets', label: 'cPreset' },
+      { key: 'sessions', label: 'cSession' },
       { key: 'tasks', label: 'cTask' },
       { key: 'keywords', label: 'cKeyword' },
     ]
+
+    /**
+     * 把宿主给的目录项统一成 `{ value, label }`。
+     * 目录里既可能是字符串，也可能是 `{ id, label }` 对象——两种都收。
+     * @param {unknown} list 目录项。
+     * @returns {Array<{ value: string, label: string }>} 选项。
+     */
+    function toOptions (list) {
+      if (!Array.isArray(list)) return []
+      const out = []
+      for (const item of list) {
+        const value = typeof item === 'string' ? item : String(item?.id ?? '')
+        if (value === '') continue
+        out.push({ value, label: typeof item === 'string' ? item : String(item?.label ?? value) })
+      }
+      return out
+    }
 
     /**
      * 把命中统计翻成一句人话。
@@ -708,14 +730,17 @@ window.__ModuleLoader__.load({
           h('div', { className: 'cs-chips' },
             value.length === 0
               ? h('span', { className: 'cs-note' }, t('conditionsHint').split('；')[0])
-              : value.map(item => h('span', { className: 'cs-chip-in', key: item },
-                h('span', { title: item }, item),
-                h('button', {
-                  type: 'button',
-                  className: 'cs-chip-x',
-                  'aria-label': t('removeTag'),
-                  onClick: () => remove(item),
-                }, '×'))),
+              : value.map(item => {
+                const picked = options.find(option => option.value === item)
+                return h('span', { className: 'cs-chip-in', key: item },
+                  h('span', { title: item }, picked === undefined ? item : picked.label),
+                  h('button', {
+                    type: 'button',
+                    className: 'cs-chip-x',
+                    'aria-label': t('removeTag'),
+                    onClick: () => remove(item),
+                  }, '×'))
+              }),
           ),
           h('div', { className: 'cs-pop', ref: boxRef },
             h('button', {
@@ -833,11 +858,15 @@ window.__ModuleLoader__.load({
       }
 
       const options = useMemo(() => ({
-        models: (catalog?.models ?? []).map(value => ({ value, label: value })),
-        efforts: (catalog?.efforts ?? []).map(value => ({ value, label: value })),
-        workspaces: (catalog?.workspaces ?? []).map(value => ({ value, label: value })),
-        presets: (catalog?.presets ?? []).map(value => ({ value, label: value })),
-        tasks: (meta?.tasks ?? []).map(kind => ({ value: kind.id, label: currentLang(props.ctx) === 'en' ? kind.en : kind.zh })),
+        models: toOptions(catalog?.models),
+        efforts: toOptions(catalog?.efforts),
+        workspaces: toOptions(catalog?.workspaces),
+        presets: toOptions(catalog?.presets),
+        sessions: toOptions(catalog?.sessions),
+        tasks: toOptions((meta?.tasks ?? []).map(kind => ({
+          id: kind.id,
+          label: currentLang(props.ctx) === 'en' ? kind.en : kind.zh,
+        }))),
         keywords: [],
       }), [catalog, meta, props.ctx])
 
@@ -914,6 +943,7 @@ window.__ModuleLoader__.load({
           ? h('div', { className: 'cs-field' },
             h('span', { className: 'cs-label' }, h('span', {}, t('conditions'))),
             h('span', { className: 'cs-note' }, t('conditionsHint')),
+            options.efforts.length <= 2 ? h('span', { className: 'cs-note' }, t('effortHint')) : null,
             CONDITION_META.map(item => h(ConditionRow, {
               key: item.key,
               t,
@@ -979,15 +1009,91 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 单选下拉（自绘，不用 <datalist>）。
+     *
+     * 上一版用 `input + datalist`：不点、不输入就一个候选都看不见，连下拉箭头都没有，
+     * 于是"候选只有当前会话那一个"看起来像"根本没得选"。这里换成明确可点的列表。
+     *
+     * @param {object} props 属性。
+     * @returns {object} 元素。
+     */
+    function Picker (props) {
+      const { t, label, value, options, onChange, placeholder } = props
+      const [open, setOpen] = useState(false)
+      const boxRef = useRef(null)
+      useEffect(() => {
+        if (!open) return () => {}
+        const onDoc = (event) => {
+          if (boxRef.current !== null && !boxRef.current.contains(event.target)) setOpen(false)
+        }
+        const onKey = (event) => { if (event.key === 'Escape') setOpen(false) }
+        document.addEventListener('mousedown', onDoc)
+        document.addEventListener('keydown', onKey)
+        return () => {
+          document.removeEventListener('mousedown', onDoc)
+          document.removeEventListener('keydown', onKey)
+        }
+      }, [open])
+      const current = options.find(option => option.value === value)
+      return h('div', { className: 'cs-field' },
+        h('span', { className: 'cs-label' }, label),
+        h('div', { className: 'cs-pop', ref: boxRef, style: { width: '100%' } },
+          h('button', {
+            type: 'button',
+            className: 'cs-input',
+            style: { textAlign: 'left', cursor: 'pointer' },
+            'aria-expanded': open,
+            'aria-haspopup': 'listbox',
+            onClick: () => setOpen(!open),
+          }, current === undefined ? (value === '' ? (placeholder ?? '—') : value) : current.label),
+          open
+            ? h('div', { className: 'cs-pop-list', style: { left: 0, right: 'auto', minWidth: '100%' } },
+              h('button', {
+                type: 'button',
+                className: 'cs-pop-item',
+                'data-on': value === '' ? 'true' : 'false',
+                onClick: () => { onChange(''); setOpen(false) },
+              }, '—'),
+              options.length === 0
+                ? h('div', { className: 'cs-pop-empty' }, t('noOptions'))
+                : options.map(option => h('button', {
+                  type: 'button',
+                  key: option.value,
+                  className: 'cs-pop-item',
+                  'data-on': option.value === value ? 'true' : 'false',
+                  onClick: () => { onChange(option.value); setOpen(false) },
+                }, option.label)),
+            )
+            : null,
+        ),
+      )
+    }
+
+    /**
+     * 把「服务商/模型」拆成两个字段；没有斜杠就当成裸模型名。
+     * @param {string} value 选择值。
+     * @returns {{ model: string | null, provider: string | null }} 拆分结果。
+     */
+    function splitModel (value) {
+      const text = String(value ?? '')
+      if (text === '') return { model: null, provider: null }
+      const slash = text.indexOf('/')
+      if (slash <= 0) return { model: text, provider: null }
+      return { model: text.slice(slash + 1), provider: text.slice(0, slash) }
+    }
+
+    /**
      * 测算面板。
      * @param {object} props 属性。
      * @returns {object} 元素。
      */
     function PreviewPanel (props) {
       const { t, catalog, meta, onRun, onClose, result, running, ctx } = props
-      const [model, setModel] = useState(catalog?.models?.[0] ?? '')
-      const [preset, setPreset] = useState(catalog?.presets?.[0] ?? '')
-      const [cwd, setCwd] = useState(catalog?.workspaces?.[0] ?? '')
+      const [model, setModel] = useState(toOptions(catalog?.models)[0]?.value ?? '')
+      const [effort, setEffort] = useState('')
+      const [preset, setPreset] = useState(toOptions(catalog?.presets)[0]?.value ?? '')
+      const [cwd, setCwd] = useState(toOptions(catalog?.workspaces)[0]?.value ?? '')
+      const [session, setSession] = useState('')
       const [text, setText] = useState('')
 
       const lang = currentLang(ctx)
@@ -998,22 +1104,12 @@ window.__ModuleLoader__.load({
         ),
         h('span', { className: 'cs-note' }, t('simHint')),
         h('div', { className: 'cs-grid2' },
-          h('label', { className: 'cs-field' },
-            h('span', { className: 'cs-label' }, t('cModel')),
-            h('input', { className: 'cs-input', value: model, list: 'cs-models', placeholder: '—', onChange: (event) => setModel(event.target.value) }),
-            h('datalist', { id: 'cs-models' }, (catalog?.models ?? []).map(value => h('option', { value, key: value }))),
-          ),
-          h('label', { className: 'cs-field' },
-            h('span', { className: 'cs-label' }, t('cPreset')),
-            h('input', { className: 'cs-input', value: preset, list: 'cs-presets', placeholder: '—', onChange: (event) => setPreset(event.target.value) }),
-            h('datalist', { id: 'cs-presets' }, (catalog?.presets ?? []).map(value => h('option', { value, key: value }))),
-          ),
-          h('label', { className: 'cs-field' },
-            h('span', { className: 'cs-label' }, t('cWorkspace')),
-            h('input', { className: 'cs-input', value: cwd, list: 'cs-workspaces', placeholder: '—', onChange: (event) => setCwd(event.target.value) }),
-            h('datalist', { id: 'cs-workspaces' }, (catalog?.workspaces ?? []).map(value => h('option', { value, key: value }))),
-          ),
-          h('label', { className: 'cs-field' },
+          h(Picker, { t, label: t('cModel'), value: model, options: toOptions(catalog?.models), onChange: setModel, placeholder: '—' }),
+          h(Picker, { t, label: t('cEffort'), value: effort, options: toOptions(catalog?.efforts), onChange: setEffort, placeholder: '—' }),
+          h(Picker, { t, label: t('cPreset'), value: preset, options: toOptions(catalog?.presets), onChange: setPreset, placeholder: '—' }),
+          h(Picker, { t, label: t('cWorkspace'), value: cwd, options: toOptions(catalog?.workspaces), onChange: setCwd, placeholder: '—' }),
+          h(Picker, { t, label: t('cSession'), value: session, options: toOptions(catalog?.sessions), onChange: setSession, placeholder: '—' }),
+          h('div', { className: 'cs-field' },
             h('span', { className: 'cs-label' }, t('cTask')),
             h('span', { className: 'cs-note' }, (meta?.tasks ?? []).map(kind => (lang === 'en' ? kind.en : kind.zh)).join(' · ')),
           ),
@@ -1034,7 +1130,7 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: 'cs-btn is-primary',
             disabled: running,
-            onClick: () => onRun({ model, preset, cwd, text }),
+            onClick: () => onRun({ model, effort, preset, cwd, session, text }),
           }, running ? t('checking') : t('simRun')),
         ),
         result === null
@@ -1219,7 +1315,8 @@ window.__ModuleLoader__.load({
 
       const reload = useCallback(async () => {
         try {
-          const payload = await api('state')
+          // 先拉一次全量候选（模型/思考深度/工作区/预设/会话），再拿状态。
+          const payload = await api('catalog', { method: 'POST', body: {} })
           if (payload.ok !== true) throw new Error(payload.error ?? 'STATE_FAILED')
           setSnapshot(payload)
           setPhase('ready')
@@ -1510,9 +1607,11 @@ window.__ModuleLoader__.load({
             method: 'POST',
             body: {
               env: {
-                model: env.model === '' ? null : env.model,
+                ...splitModel(env.model),
+                effort: env.effort === '' ? null : env.effort,
                 preset: env.preset === '' ? null : env.preset,
                 cwd: env.cwd === '' ? null : env.cwd,
+                sessionId: env.session === '' ? null : env.session,
                 text: env.text,
               },
             },
@@ -1913,7 +2012,7 @@ window.__ModuleLoader__.load({
 
         const refresh = useCallback(async () => {
           try {
-            const state = await api('state')
+            const state = await api('catalog', { method: 'POST', body: {} })
             if (state.ok !== true) throw new Error(state.error ?? 'STATE_FAILED')
             const report = await api('live', { method: 'POST', body: {} })
             setPayload(state)

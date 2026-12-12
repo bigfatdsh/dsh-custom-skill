@@ -26,6 +26,8 @@ import { createStore } from './lib/store.js'
 import { ensureDataDir, dataDir, stateFile } from './lib/paths.js'
 import { createApi, registerRoutes, ROUTE_PATH } from './lib/server.js'
 import { inferTasks, tasksFromTools } from './lib/tasks.js'
+import { buildCatalog } from './lib/catalog.js'
+import { readService, safeCall } from './lib/safe.js'
 
 /** Cordis 插件名。 */
 export const name = 'custom-skill'
@@ -49,34 +51,8 @@ export const SECTION_ORDER = 20
 /** 统计节流：同一个会话五分钟内只记一次，避免每一步都写盘。 */
 const STATS_INTERVAL_MS = 5 * 60 * 1000
 
-/**
- * 在对象上安全地调用一个方法：属性读取和方法调用都在 try 里。
- * @param {object} target 目标。
- * @param {string} key 方法名。
- * @param {...unknown} args 参数。
- * @returns {any} 结果或 undefined。
- */
-function safeCall (target, key, ...args) {
-  if (target === null || target === undefined) return undefined
-  try {
-    const fn = target[key]
-    if (typeof fn !== 'function') return undefined
-    return fn.apply(target, args)
-  } catch {
-    return undefined
-  }
-}
-
-/**
- * 无注入读服务。这是读服务的唯一入口：绝不用 `ctx.xxx` 属性访问。
- * @param {object} ctx 上下文。
- * @param {string} key 服务名。
- * @returns {any} 服务或 undefined。
- */
-function readService (ctx, key) {
-  const value = safeCall(ctx, 'get', key)
-  return value === null ? undefined : value
-}
+/** 目录缓存时长：够新，又不会每次开页面都去问一遍宿主。 */
+const CATALOG_TTL_MS = 30 * 1000
 
 /**
  * 配置兜底。
@@ -121,13 +97,14 @@ function extractText (message) {
  */
 function selectionToEnv (selection) {
   try {
-    if (selection === null || selection === undefined || typeof selection !== 'object') return { model: null, effort: null }
+    if (selection === null || selection === undefined || typeof selection !== 'object') return { model: null, effort: null, provider: null }
     return {
       model: typeof selection.model === 'string' && selection.model !== '' ? selection.model : null,
       effort: typeof selection.reasoningEffort === 'string' && selection.reasoningEffort !== '' ? selection.reasoningEffort : null,
+      provider: typeof selection.provider === 'string' && selection.provider !== '' ? selection.provider : null,
     }
   } catch {
-    return { model: null, effort: null }
+    return { model: null, effort: null, provider: null }
   }
 }
 
@@ -187,7 +164,7 @@ function readSelectionSafe (agent) {
   } catch {
     // 继续兜底。
   }
-  return { model: null, effort: null }
+  return { model: null, effort: null, provider: null }
 }
 
 /**
@@ -234,13 +211,16 @@ export function apply (ctx, rawConfig = {}) {
     loadErrors: loaded.errors ?? [],
     attachedAgents: [],
     liveAgents: 0,
-    catalog: { models: [], efforts: [], workspaces: [], presets: [], tools: [] },
+    catalog: { at: null, models: [], efforts: [], workspaces: [], presets: [], sessions: [], sources: {} },
   }
 
   /** agentId → 环境单元。 */
   const cells = new Map()
   /** agentId → 上次记统计的时间戳。 */
   const statsAt = new Map()
+  /** 目录缓存：一次构建的 Promise 与时间戳。 */
+  let catalogPromise = null
+  let catalogAt = 0
 
   /**
    * 构建一份当前生效的状态快照。
@@ -269,6 +249,7 @@ export function apply (ctx, rawConfig = {}) {
         agent,
         model: selection.model,
         effort: selection.effort,
+        provider: selection.provider,
         cwd: readCwd(agent),
         preset: readPreset(agent),
         tasks: new Set(),
@@ -313,6 +294,7 @@ export function apply (ctx, rawConfig = {}) {
     if (env.model !== null) {
       cell.model = env.model
       cell.effort = env.effort
+      cell.provider = env.provider
     }
     return cell
   }
@@ -367,6 +349,8 @@ export function apply (ctx, rawConfig = {}) {
       const env = {
         model: cell.model,
         effort: cell.effort,
+        provider: cell.provider,
+        sessionId: cell.id,
         cwd: cell.cwd,
         preset: cell.preset,
         // 手动固定的类型压过自动推断：用户说「这次算什么活」时，猜错就该让位。
@@ -389,6 +373,8 @@ export function apply (ctx, rawConfig = {}) {
       runtime.lastEnv = {
         model: cell.model,
         effort: cell.effort,
+        provider: cell.provider,
+        sessionId: cell.id,
         cwd: cell.cwd,
         preset: cell.preset,
         tasks: [...cell.tasks],
@@ -512,7 +498,7 @@ export function apply (ctx, rawConfig = {}) {
     }
   })
 
-  on('agent-preset/selected', () => refreshCatalog())
+  on('agent-preset/selected', () => { void refreshCatalog(true) })
 
   safeCall(ctx, 'effect', () => () => {
     for (const dispose of disposers.splice(0)) {
@@ -573,6 +559,7 @@ export function apply (ctx, rawConfig = {}) {
         return [...runtime.taskOverride]
       },
     },
+    catalog: { refresh: () => refreshCatalog(true) },
   })
 
   const attachRoute = () => {
@@ -591,7 +578,7 @@ export function apply (ctx, rawConfig = {}) {
   }
 
   // ── 4. 环境清单 ────────────────────────────────────────────────
-  refreshCatalog()
+  void refreshCatalog()
   refreshLiveAgents()
 
   /**
@@ -627,52 +614,30 @@ export function apply (ctx, rawConfig = {}) {
   }
 
   /**
-   * 刷新下拉框候选。全部来自宿主真实状态，读不到就少几个候选，不影响功能。
-   * @returns {void}
+   * 刷新候选目录。
+   *
+   * 上一版这里只从「活着的会话正在用什么」里凑，于是设置页只看得见当前那一个模型。
+   * 现在改成问宿主 llm 服务要全量：服务商 → 各服务商的模型（见 lib/catalog.js）。
+   * 结果缓存 30 秒，避免每次开页面都把宿主问一遍。
+   *
+   * @param {boolean} [force] 忽略缓存强制刷新。
+   * @returns {Promise<object>} 目录。
    */
-  function refreshCatalog () {
-    const models = new Set()
-    const efforts = new Set()
-    const workspaces = new Set()
-    const presets = new Set()
-
-    const registry = readService(ctx, 'agents')
-    const list = safeCall(registry, 'list')
-    for (const agent of Array.isArray(list) ? list : []) {
-      const selection = readSelectionSafe(agent)
-      if (selection.model !== null) models.add(selection.model)
-      if (selection.effort !== null) efforts.add(selection.effort)
-      const cwd = readCwd(agent)
-      if (cwd !== null) workspaces.add(cwd)
-      const preset = readPreset(agent)
-      if (preset !== null) presets.add(preset)
-    }
-
-    const defaultModel = readService(ctx, 'agentDefaultModel')
-    const selection = selectionToEnv(safeCall(defaultModel, 'currentSelection'))
-    if (selection.model !== null) models.add(selection.model)
-    if (selection.effort !== null) efforts.add(selection.effort)
-
-    const presetService = readService(ctx, 'agentPresets')
-    const promise = safeCall(presetService, 'list')
-    if (promise !== undefined && promise !== null && typeof promise.then === 'function') {
-      promise.then(result => {
-        const merged = new Set(runtime.catalog.presets ?? [])
-        for (const preset of Array.isArray(result) ? result : []) {
-          const id = typeof preset?.id === 'string' ? preset.id : (typeof preset?.name === 'string' ? preset.name : '')
-          if (id !== '') merged.add(id)
-        }
-        runtime.catalog = { ...runtime.catalog, presets: [...merged].sort() }
-      }).catch(() => {})
-    }
-
-    runtime.catalog = {
-      models: [...models].sort(),
-      efforts: [...efforts].sort(),
-      workspaces: [...workspaces].sort(),
-      presets: [...presets].sort(),
-      tools: runtime.catalog.tools ?? [],
-    }
+  async function refreshCatalog (force = false) {
+    const now = Date.now()
+    if (force !== true && catalogPromise !== null && now - catalogAt < CATALOG_TTL_MS) return catalogPromise
+    catalogPromise = buildCatalog({
+      llm: readService(ctx, 'llm'),
+      workspaceRegistry: readService(ctx, 'workspaceRegistry'),
+      agentPresets: readService(ctx, 'agentPresets'),
+      agents: readService(ctx, 'agents'),
+      agentDefaultModel: readService(ctx, 'agentDefaultModel'),
+    }).then(catalog => {
+      runtime.catalog = catalog
+      catalogAt = Date.now()
+      return catalog
+    }).catch(() => runtime.catalog)
+    return catalogPromise
   }
 }
 
