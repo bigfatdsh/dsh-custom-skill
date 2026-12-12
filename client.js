@@ -112,6 +112,11 @@ window.__ModuleLoader__.load({
         verdictWarn: '能用，有 {n} 处要注意',
         verdictFail: '有 {n} 处不通，需要处理',
         checkNotRun: '还没跑过自检',
+        neverUsed: '还没用过',
+        usedTimes: '用过 {n} 次',
+        justNow: '刚刚',
+        hoursAgo: '{n} 小时前',
+        daysAgo: '{n} 天前',
         simTitle: '测算这一轮会带上什么',
         simHint: '挑一组条件，看哪些规矩会带上、哪些会漏、为什么。不调模型。',
         simEnv: '当前环境',
@@ -242,6 +247,11 @@ window.__ModuleLoader__.load({
         verdictWarn: 'Usable, {n} thing(s) to look at',
         verdictFail: '{n} problem(s) to fix',
         checkNotRun: 'Self-check has not run yet',
+        neverUsed: 'Never loaded yet',
+        usedTimes: 'Loaded {n}×',
+        justNow: 'just now',
+        hoursAgo: '{n}h ago',
+        daysAgo: '{n}d ago',
         simTitle: 'Simulate what this turn would load',
         simHint: 'Pick a scenario and see which rules load, which do not, and why. No model call.',
         simEnv: 'Environment',
@@ -567,6 +577,28 @@ window.__ModuleLoader__.load({
     ]
 
     /**
+     * 把命中统计翻成一句人话。
+     * @param {{ uses?: number, lastUsedAt?: string | null } | null | undefined} stat 统计。
+     * @param {Function} t 翻译。
+     * @returns {string} 文案。
+     */
+    function usageText (stat, t) {
+      const uses = Number(stat?.uses ?? 0)
+      if (!Number.isFinite(uses) || uses <= 0) return t('neverUsed')
+      const raw = typeof stat?.lastUsedAt === 'string' ? Date.parse(stat.lastUsedAt) : Number.NaN
+      if (Number.isNaN(raw)) return t('usedTimes', { n: uses })
+      const diff = Date.now() - raw
+      const hour = 3600000
+      const day = 86400000
+      const when = diff < hour
+        ? t('justNow')
+        : diff < day
+          ? t('hoursAgo', { n: Math.max(1, Math.round(diff / hour)) })
+          : t('daysAgo', { n: Math.max(1, Math.round(diff / day)) })
+      return `${t('usedTimes', { n: uses })} · ${when}`
+    }
+
+    /**
      * 把「为什么没带上」翻成人话。
      * @param {object} entry 判定结果。
      * @param {Function} t 翻译。
@@ -740,6 +772,24 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         const onKey = (event) => {
+          if (event.key === 'Tab') {
+            // 焦点圈在弹窗里：键盘用户不该按着 Tab 跑到背后的页面上。
+            const root = rootRef.current
+            const focusables = root === null || root === undefined
+              ? []
+              : [...root.querySelectorAll('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+            if (focusables.length > 0) {
+              const first = focusables[0]
+              const last = focusables[focusables.length - 1]
+              if (event.shiftKey && (document.activeElement === first || document.activeElement === root)) {
+                event.preventDefault()
+                last.focus()
+              } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault()
+                first.focus()
+              }
+            }
+          }
           if (event.key === 'Escape') {
             event.stopPropagation()
             if (touched && !warned) {
@@ -1011,7 +1061,7 @@ window.__ModuleLoader__.load({
      * @returns {object} 元素。
      */
     function SkillCard (props) {
-      const { t, skill, index, total, confirming, onToggle, onEdit, onDuplicate, onRemove, onAskRemove, onCancelRemove, onMove } = props
+      const { t, skill, index, total, confirming, stat, onToggle, onEdit, onDuplicate, onRemove, onAskRemove, onCancelRemove, onMove } = props
       const scope = skill.scope ?? {}
       const chips = []
       if (skill.mode === 'when') {
@@ -1050,6 +1100,7 @@ window.__ModuleLoader__.load({
             className: 'cs-tag' + (chip.brand === true ? ' is-brand' : '') + (chip.muted === true ? ' is-muted' : ''),
             title: chip.text,
           }, chip.text)),
+          h('span', { className: 'cs-tag is-muted', title: '这条规矩真的被带进过多少次提示' }, usageText(stat, t)),
         ),
         confirming
           ? h('div', { className: 'cs-confirm' },
@@ -1568,6 +1619,7 @@ window.__ModuleLoader__.load({
                 index: skills.findIndex(item => item.id === skill.id),
                 total: skills.length,
                 confirming: confirming === skill.id,
+                stat: (state?.stats ?? {})[skill.id] ?? null,
                 onToggle: (id, next) => { void toggleSkill(id, next) },
                 onEdit: openEdit,
                 onDuplicate: (id) => { void duplicateSkill(id) },
