@@ -1,6 +1,6 @@
 {
   "name": "dsh-custom-skill",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "type": "module",
   "description": "自定义 Skill：在设置里写规矩，每次任务开始前自动送到模型面前。支持按模型/思考深度/工作区/Agent 预设/任务类型/身份/关键词逐条限定生效范围，自带零调用的本地自检与场景测算。",

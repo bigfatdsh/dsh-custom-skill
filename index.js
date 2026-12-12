@@ -209,6 +209,7 @@ export function apply (ctx, rawConfig = {}) {
     /** 手动固定的任务类型（本次运行内对所有会话生效，清空即恢复自动推断）。 */
     taskOverride: [],
     loadErrors: loaded.errors ?? [],
+    legacy: loaded.legacy ?? { efforts: [] },
     attachedAgents: [],
     liveAgents: 0,
     catalog: { at: null, models: [], efforts: [], workspaces: [], presets: [], sessions: [], sources: {} },
@@ -632,6 +633,7 @@ export function apply (ctx, rawConfig = {}) {
       agentPresets: readService(ctx, 'agentPresets'),
       agents: readService(ctx, 'agents'),
       agentDefaultModel: readService(ctx, 'agentDefaultModel'),
+      sessionTitle: readService(ctx, 'sessionTitle'),
     }).then(catalog => {
       runtime.catalog = catalog
       catalogAt = Date.now()

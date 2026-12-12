@@ -78,9 +78,7 @@ window.__ModuleLoader__.load({
         modeWhenHint: '只在合适的时候带上，省字数也省得跑偏。',
         conditions: '生效条件',
         conditionsHint: '设了的条件必须全部满足；一组里勾多个是「任意一个」；不设就是「不限」。',
-        effortHint: '思考深度：列表里是实际用过的值。宿主没把完整枚举开放给插件，其余值可以在「+ 添加」里直接手填，填错只会让这一条不命中。',
         cModel: '模型',
-        cEffort: '思考深度',
         cWorkspace: '工作区',
         cPreset: 'Agent 预设',
         cSession: '会话',
@@ -218,9 +216,7 @@ window.__ModuleLoader__.load({
         modeWhenHint: 'Load it only where it belongs: fewer characters and fewer stray instructions.',
         conditions: 'Conditions',
         conditionsHint: 'Every condition you set must match; several values inside one group mean “any of them”; leave a group empty for “any”.',
-        effortHint: 'Reasoning effort: the list holds values actually used so far. DSH does not expose the full enumeration to plugins, so type any other value via “Add”; a wrong value simply never matches.',
         cModel: 'Model',
-        cEffort: 'Reasoning effort',
         cWorkspace: 'Workspace',
         cPreset: 'Agent preset',
         cSession: 'Session',
@@ -584,7 +580,6 @@ window.__ModuleLoader__.load({
     /** 条件键与文案 key 的对应。顺序即编辑弹窗里的顺序。 */
     const CONDITION_META = [
       { key: 'models', label: 'cModel' },
-      { key: 'efforts', label: 'cEffort' },
       { key: 'workspaces', label: 'cWorkspace' },
       { key: 'presets', label: 'cPreset' },
       { key: 'sessions', label: 'cSession' },
@@ -629,6 +624,36 @@ window.__ModuleLoader__.load({
           ? t('hoursAgo', { n: Math.max(1, Math.round(diff / hour)) })
           : t('daysAgo', { n: Math.max(1, Math.round(diff / day)) })
       return `${t('usedTimes', { n: uses })} · ${when}`
+    }
+
+    /**
+     * 从客户端快照里把「会话 id → 标题」捞出来。
+     *
+     * 宿主只给活着的会话标题（`sessionTitle.get` 吃的是 Session 对象），历史会话拿不到。
+     * 而侧栏那份快照里是有标题的，所以这里做一次**结构无关**的深扫：
+     * 只认「带 session- 开头的 id + 字符串标题」这种形状，形状对不上就什么都不做。
+     *
+     * @param {unknown} node 快照根。
+     * @param {Map<string, string>} sink 收集器。
+     * @param {number} depth 递归深度。
+     * @returns {void}
+     */
+    function collectSessionTitles (node, sink, depth = 0) {
+      if (node === null || typeof node !== 'object' || depth > 6) return
+      if (Array.isArray(node)) {
+        for (const item of node) collectSessionTitles(item, sink, depth + 1)
+        return
+      }
+      try {
+        const id = typeof node.id === 'string' ? node.id : (typeof node.sessionId === 'string' ? node.sessionId : '')
+        const title = typeof node.title === 'string' ? node.title : (typeof node.name === 'string' ? node.name : '')
+        if (id.startsWith('session-') && title !== '' && !sink.has(id)) sink.set(id, title)
+        for (const value of Object.values(node)) {
+          if (value !== null && typeof value === 'object') collectSessionTitles(value, sink, depth + 1)
+        }
+      } catch {
+        // 快照里有 getter 抛错也照常继续。
+      }
     }
 
     /**
@@ -801,7 +826,7 @@ window.__ModuleLoader__.load({
      * @returns {object} 元素。
      */
     function EditorDialog (props) {
-      const { t, draft, setDraft, catalog, meta, onCancel, onSave, saving, isNew } = props
+      const { t, draft, setDraft, catalog, meta, sessionTitles, onCancel, onSave, saving, isNew } = props
       const [touched, setTouched] = useState(false)
       const [warned, setWarned] = useState(false)
       const rootRef = useRef(null)
@@ -859,16 +884,22 @@ window.__ModuleLoader__.load({
 
       const options = useMemo(() => ({
         models: toOptions(catalog?.models),
-        efforts: toOptions(catalog?.efforts),
         workspaces: toOptions(catalog?.workspaces),
         presets: toOptions(catalog?.presets),
-        sessions: toOptions(catalog?.sessions),
+        sessions: (Array.isArray(catalog?.sessions) ? catalog.sessions : []).map(item => {
+          const id = String(item?.id ?? '')
+          const group = String(item?.group ?? '')
+          const live = item?.live === true
+          const title = sessionTitles instanceof Map ? (sessionTitles.get(id) ?? '') : ''
+          const head = title !== '' ? title : String(item?.title ?? '') !== '' ? String(item.title) : `未命名会话 · ${id.slice(-4)}`
+          return { value: id, label: `${group === '' ? '' : `${group} · `}${head}${live ? '（当前）' : ''}` }
+        }).filter(item => item.value !== ''),
         tasks: toOptions((meta?.tasks ?? []).map(kind => ({
           id: kind.id,
           label: currentLang(props.ctx) === 'en' ? kind.en : kind.zh,
         }))),
         keywords: [],
-      }), [catalog, meta, props.ctx])
+      }), [catalog, meta, props.ctx, sessionTitles])
 
       const contentLength = charCount(draft.content)
       const maxContent = meta?.limits?.maxContent ?? 20000
@@ -943,7 +974,6 @@ window.__ModuleLoader__.load({
           ? h('div', { className: 'cs-field' },
             h('span', { className: 'cs-label' }, h('span', {}, t('conditions'))),
             h('span', { className: 'cs-note' }, t('conditionsHint')),
-            options.efforts.length <= 2 ? h('span', { className: 'cs-note' }, t('effortHint')) : null,
             CONDITION_META.map(item => h(ConditionRow, {
               key: item.key,
               t,
@@ -1090,7 +1120,6 @@ window.__ModuleLoader__.load({
     function PreviewPanel (props) {
       const { t, catalog, meta, onRun, onClose, result, running, ctx } = props
       const [model, setModel] = useState(toOptions(catalog?.models)[0]?.value ?? '')
-      const [effort, setEffort] = useState('')
       const [preset, setPreset] = useState(toOptions(catalog?.presets)[0]?.value ?? '')
       const [cwd, setCwd] = useState(toOptions(catalog?.workspaces)[0]?.value ?? '')
       const [session, setSession] = useState('')
@@ -1105,7 +1134,6 @@ window.__ModuleLoader__.load({
         h('span', { className: 'cs-note' }, t('simHint')),
         h('div', { className: 'cs-grid2' },
           h(Picker, { t, label: t('cModel'), value: model, options: toOptions(catalog?.models), onChange: setModel, placeholder: '—' }),
-          h(Picker, { t, label: t('cEffort'), value: effort, options: toOptions(catalog?.efforts), onChange: setEffort, placeholder: '—' }),
           h(Picker, { t, label: t('cPreset'), value: preset, options: toOptions(catalog?.presets), onChange: setPreset, placeholder: '—' }),
           h(Picker, { t, label: t('cWorkspace'), value: cwd, options: toOptions(catalog?.workspaces), onChange: setCwd, placeholder: '—' }),
           h(Picker, { t, label: t('cSession'), value: session, options: toOptions(catalog?.sessions), onChange: setSession, placeholder: '—' }),
@@ -1130,7 +1158,7 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: 'cs-btn is-primary',
             disabled: running,
-            onClick: () => onRun({ model, effort, preset, cwd, session, text }),
+            onClick: () => onRun({ model, preset, cwd, session, text }),
           }, running ? t('checking') : t('simRun')),
         ),
         result === null
@@ -1288,6 +1316,14 @@ window.__ModuleLoader__.load({
       const ctx = props.ctx
       const t = useMemo(() => makeT(ctx), [ctx])
       const tone = useTone()
+      // 侧栏快照：宿主不给历史会话的标题，这里从客户端那份里补（取不到就什么都不做）。
+      const sessionsSnapshot = typeof props.useSessions === 'function' ? props.useSessions() : null
+      const sessionTitles = useMemo(() => {
+        /** @type {Map<string, string>} */
+        const map = new Map()
+        collectSessionTitles(sessionsSnapshot, map)
+        return map
+      }, [sessionsSnapshot])
       const [snapshot, setSnapshot] = useState(null)
       const [phase, setPhase] = useState('loading')
       const [loadError, setLoadError] = useState(null)
@@ -1608,7 +1644,6 @@ window.__ModuleLoader__.load({
             body: {
               env: {
                 ...splitModel(env.model),
-                effort: env.effort === '' ? null : env.effort,
                 preset: env.preset === '' ? null : env.preset,
                 cwd: env.cwd === '' ? null : env.cwd,
                 sessionId: env.session === '' ? null : env.session,
@@ -1843,6 +1878,7 @@ window.__ModuleLoader__.load({
             setDraft: (updater) => setEditor(current => (current === null ? current : { ...current, draft: typeof updater === 'function' ? updater(current.draft) : updater })),
             catalog,
             meta,
+            sessionTitles,
             isNew: editor.isNew,
             saving,
             onCancel: () => setEditor(null),

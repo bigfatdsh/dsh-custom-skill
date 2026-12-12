@@ -150,10 +150,9 @@ test('matchCondition：空的期望值表示不限', () => {
   assert.equal(matchCondition('models', [], env()).pass, true)
 })
 
-test('matchCondition：模型/思考深度/预设按值比较', () => {
+test('matchCondition：模型与预设按值比较', () => {
   assert.equal(matchCondition('models', ['deepseek-chat'], env()).pass, true)
   assert.equal(matchCondition('models', ['other'], env()).pass, false)
-  assert.equal(matchCondition('efforts', ['high'], env()).pass, true)
   assert.equal(matchCondition('presets', ['default'], env()).pass, true)
 })
 
@@ -484,15 +483,40 @@ test('目录：单个服务商列模型失败不影响其它', async () => {
   assert.equal(catalog.models[0].id, 'good/m')
 })
 
-test('目录：实时服务商为空时回落可配置服务商，并从模型对象里收思考深度', async () => {
+test('目录：实时服务商为空时回落可配置服务商', async () => {
   const llm = {
     listProviders: () => [],
     listConfigurableProviders: () => [{ provider: 'cfg', displayName: 'Cfg' }],
-    listModels: async () => [{ id: 'm', name: 'M', reasoningEfforts: ['low', 'high'] }],
+    listModels: async () => [{ id: 'm', name: 'M' }],
   }
   const catalog = await buildCatalog({ llm })
   assert.equal(catalog.models[0].id, 'cfg/m')
-  assert.deepEqual(catalog.efforts.map(entry => entry.id), ['high', 'low'])
+})
+
+test('目录：会话来自工作区注册表的全部会话，活着的带标题并排在最前', async () => {
+  const catalog = await buildCatalog({
+    agents: {
+      list: () => [{ id: 'session-live', session: { cwd: 'D:\\w' } }],
+    },
+    sessionTitle: {
+      get: (session) => (session === undefined ? undefined : { title: '正在干的这单' }),
+    },
+    workspaceRegistry: {
+      list: () => [
+        { title: '开发', sessionIds: ['session-live', 'session-old-1'] },
+        { title: '测试', sessionIds: ['session-old-2'] },
+      ],
+    },
+  })
+  assert.equal(catalog.sessions.length, 3)
+  assert.equal(catalog.sessions[0].id, 'session-live')
+  assert.equal(catalog.sessions[0].live, true)
+  assert.match(catalog.sessions[0].label, /正在干的这单/)
+  assert.match(catalog.sessions[0].label, /当前/)
+  const old = catalog.sessions.find(item => item.id === 'session-old-2')
+  assert.equal(old.group, '测试')
+  assert.match(old.label, /测试/)
+  assert.ok(!old.label.includes('session-old-2'), '没有标题时也不能把整串 id 摆出来')
 })
 
 test('目录：llm 整个缺席时不抛错，只少几项', async () => {
