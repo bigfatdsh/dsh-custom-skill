@@ -1,25 +1,31 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Custom skill">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="自定义 Skill">
+  <title>自定义 Skill</title>
   <defs>
-    <linearGradient id="csPaper" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="1" stop-color="#eef4fa"/>
+    <linearGradient id="rulebook" x1="0.08" y1="0" x2="0.92" y2="1">
+      <stop offset="0" stop-color="#4aa3e0"/>
+      <stop offset="1" stop-color="#247bbf"/>
     </linearGradient>
-    <linearGradient id="csInk" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#3f9ada"/>
-      <stop offset="1" stop-color="#1f6fae"/>
+    <linearGradient id="feed" x1="0" y1="0.5" x2="1" y2="0.5">
+      <stop offset="0" stop-color="#4aa3e0"/>
+      <stop offset="1" stop-color="#247bbf"/>
     </linearGradient>
   </defs>
-  <!-- 卡片本体：一本规矩本 -->
-  <rect x="72" y="56" width="304" height="400" rx="40" fill="url(#csPaper)" stroke="#1f6fae" stroke-width="14"/>
-  <!-- 装订脊 -->
-  <path d="M124 56v400" stroke="#9dc4e4" stroke-width="12" stroke-linecap="round"/>
-  <!-- 条文 -->
-  <g stroke="#2a7fbd" stroke-width="18" stroke-linecap="round">
-    <path d="M176 152h150"/>
-    <path d="M176 232h150"/>
-    <path d="M176 312h96"/>
+
+  <rect x="200" y="88" width="256" height="336" rx="44" fill="url(#rulebook)" stroke="#1b5c8e" stroke-width="12"/>
+
+  <g fill="none" stroke="#d9edfc" stroke-width="7" opacity="0.9">
+    <circle cx="238" cy="160" r="10"/>
+    <circle cx="238" cy="256" r="10"/>
+    <circle cx="238" cy="352" r="10"/>
   </g>
-  <!-- 自动送达的勾选徽章 -->
-  <circle cx="364" cy="352" r="86" fill="url(#csInk)" stroke="#ffffff" stroke-width="14"/>
-  <path d="M322 352l30 30 56-62" fill="none" stroke="#ffffff" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <g fill="#e3f2fd">
+    <rect x="286" y="150" width="118" height="18" rx="9"/>
+    <rect x="286" y="216" width="142" height="18" rx="9"/>
+    <rect x="286" y="282" width="118" height="18" rx="9"/>
+    <rect x="286" y="348" width="88" height="18" rx="9"/>
+  </g>
+
+  <path d="M66 372 C80 300, 112 254, 146 254" fill="none" stroke="url(#feed)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M188 254 L140 228 L140 280 Z" fill="#247bbf"/>
 </svg>

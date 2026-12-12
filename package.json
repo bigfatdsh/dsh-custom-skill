@@ -34,8 +34,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node test/unit.mjs",
-    "selfcheck": "node scripts/selfcheck.mjs"
+    "test": "node test/unit.mjs"
   },
   "engines": {
     "node": ">=20"
